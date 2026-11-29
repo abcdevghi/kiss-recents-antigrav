@@ -23,6 +23,7 @@ import android.os.Debug;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
+import android.os.RemoteException;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
@@ -50,7 +51,11 @@ final class RecentsBridgeService extends Binder {
     static final int TX_GET_TASK_SNAPSHOT = IBinder.FIRST_CALL_TRANSACTION + 6;
     static final int TX_GET_WALLPAPER_BITMAP = IBinder.FIRST_CALL_TRANSACTION + 7;
     static final int TX_GET_PROCESS_MEMORY = IBinder.FIRST_CALL_TRANSACTION + 8;
+    static final int TX_SET_HOME_EXIT_LISTENER = IBinder.FIRST_CALL_TRANSACTION + 9;
+    static final String HOME_LISTENER_DESCRIPTOR = "fr.neamar.kiss.xposed.IHomeExitListener";
+    static final int CB_ON_HOME_PRESSED = IBinder.FIRST_CALL_TRANSACTION;
 
+    private static final String TARGET_ACTIVITY = "fr.neamar.kiss.MainActivity";
     private static final int ACTIVITY_TYPE_STANDARD = 1;
     private static final int ACTIVITY_TYPE_HOME = 2;
     private static final int ACTIVITY_TYPE_RECENTS = 3;
@@ -68,6 +73,8 @@ final class RecentsBridgeService extends Binder {
     private static volatile boolean reflectionInitialized = false;
     private static volatile Object splitScreenController;
     private static volatile Context hostContext;
+    private static volatile IBinder homeExitListener;
+    private static volatile boolean homeExitInterceptEnabled;
     private static Object activityTaskManager;
     private static Method getRecentTasksMethod;
     private static Method getTasksMethod;
@@ -194,6 +201,14 @@ final class RecentsBridgeService extends Binder {
             case TX_GET_PROCESS_MEMORY: {
                 data.enforceInterface(DESCRIPTOR);
                 handleGetProcessMemory(reply);
+                return true;
+            }
+            case TX_SET_HOME_EXIT_LISTENER: {
+                data.enforceInterface(DESCRIPTOR);
+                IBinder listener = data.readStrongBinder();
+                boolean enabled = data.readInt() != 0;
+                setHomeExitListener(listener, enabled);
+                reply.writeNoException();
                 return true;
             }
             default:
@@ -375,6 +390,68 @@ final class RecentsBridgeService extends Binder {
             }
         }
         return false;
+    }
+
+    static boolean isKissOnTop() {
+        List<ActivityManager.RunningTaskInfo> running = queryRunningTasks(3);
+        if (running != null && !running.isEmpty()) {
+            for (ActivityManager.RunningTaskInfo rti : running) {
+                if (rti == null) {
+                    continue;
+                }
+                ComponentName cmp = rti.topActivity != null ? rti.topActivity : rti.baseActivity;
+                if (cmp != null) {
+                    return isKissPackage(cmp.getPackageName())
+                            && TARGET_ACTIVITY.equals(cmp.getClassName());
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void setHomeExitListener(IBinder listener, boolean enabled) {
+        if (!enabled || listener == null) {
+            homeExitInterceptEnabled = false;
+            homeExitListener = null;
+            return;
+        }
+        homeExitListener = listener;
+        homeExitInterceptEnabled = true;
+    }
+
+    static boolean tryInterceptHomeButton() {
+        if (!homeExitInterceptEnabled) {
+            return false;
+        }
+        IBinder listener = homeExitListener;
+        if (listener == null || !listener.pingBinder()) {
+            homeExitInterceptEnabled = false;
+            homeExitListener = null;
+            return false;
+        }
+        if (!isKissOnTop()) {
+            return false;
+        }
+        Parcel data = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(HOME_LISTENER_DESCRIPTOR);
+            boolean sent = listener.transact(CB_ON_HOME_PRESSED, data, null, IBinder.FLAG_ONEWAY);
+            if (sent) {
+                homeExitInterceptEnabled = false;
+            } else {
+                homeExitInterceptEnabled = false;
+                homeExitListener = null;
+            }
+            return sent;
+        } catch (RemoteException e) {
+            homeExitInterceptEnabled = false;
+            homeExitListener = null;
+            return false;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            data.recycle();
+        }
     }
 
     private static boolean isKissPackage(String pkg) {

@@ -27,6 +27,9 @@ public final class RecentsBridgeClient {
     public static final String KEY_BRIDGE_BINDER = "bridge_binder";
     public static final String KEY_NO_TRANSITION = "fr.neamar.kiss.NO_TRANSITION";
 
+    public static final String HOME_LISTENER_DESCRIPTOR = "fr.neamar.kiss.xposed.IHomeExitListener";
+    public static final int CB_ON_HOME_PRESSED = IBinder.FIRST_CALL_TRANSACTION;
+
     private static final String DESCRIPTOR = "fr.neamar.kiss.xposed.IRecentsBridge";
     private static final int TX_GET_RECENT_TASKS = IBinder.FIRST_CALL_TRANSACTION;
     private static final int TX_START_TASK = IBinder.FIRST_CALL_TRANSACTION + 1;
@@ -38,6 +41,7 @@ public final class RecentsBridgeClient {
     private static final int TX_GET_TASK_SNAPSHOT = IBinder.FIRST_CALL_TRANSACTION + 6;
     private static final int TX_GET_WALLPAPER_BITMAP = IBinder.FIRST_CALL_TRANSACTION + 7;
     private static final int TX_GET_PROCESS_MEMORY = IBinder.FIRST_CALL_TRANSACTION + 8;
+    private static final int TX_SET_HOME_EXIT_LISTENER = IBinder.FIRST_CALL_TRANSACTION + 9;
 
     private static final long BINDER_PING_INTERVAL_MS = 1500L;
 
@@ -78,6 +82,29 @@ public final class RecentsBridgeClient {
         }
         lastPingUptimeMs = now;
         return true;
+    }
+
+    public static void setHomeExitListener(@Nullable IBinder listener, boolean enabled) {
+        IBinder binder = bridgeBinder;
+        if (binder == null) {
+            return;
+        }
+        Parcel data = Parcel.obtain();
+        Parcel reply = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESCRIPTOR);
+            data.writeStrongBinder(listener);
+            data.writeInt(enabled ? 1 : 0);
+            if (binder.transact(TX_SET_HOME_EXIT_LISTENER, data, reply, 0)) {
+                reply.readException();
+            }
+        } catch (RemoteException e) {
+            bridgeBinder = null;
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
     }
 
     @Nullable

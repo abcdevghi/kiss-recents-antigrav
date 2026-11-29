@@ -283,8 +283,21 @@ public final class Appearance {
         int listBgColor = resolveAttrColor(context, R.attr.listBackgroundColor, Color.WHITE);
 
         if (searchBar != null) {
-            searchBar.setBackground(null);
-            searchBar.setElevation(0f);
+            if (prefs.getBoolean("hide-bar", false)) {
+                searchBar.setBackground(null);
+                searchBar.setElevation(0f);
+                searchBar.setClipToOutline(false);
+            } else {
+                int searchBgColor = resolveAttrColor(context, R.attr.searchBackgroundColor, Color.WHITE);
+                if (prefs.getBoolean("pref-rounded-bars", false)) {
+                    searchBar.setBackgroundResource(R.drawable.rounded_search_bar);
+                    searchBar.setClipToOutline(true);
+                } else {
+                    searchBar.setBackgroundColor(searchBgColor);
+                    searchBar.setClipToOutline(false);
+                }
+                searchBar.setElevation(Color.alpha(searchBgColor) == 255 ? opaqueElevation : 0f);
+            }
         }
 
         if (prefs.getBoolean("pref-rounded-list", false) && Color.alpha(listBgColor) > 0) {

@@ -48,6 +48,7 @@ public final class ConfigSlots {
             "ram-history-sort",
             "ram-history-separators",
             "clear-all-keep-history",
+            "hide-bar",
             // Cards & previews
             "selected-banner",
             "more-banners",
@@ -70,6 +71,7 @@ public final class ConfigSlots {
             // Memory & wallpaper
             "show-entry-ram",
             "show-total-ram",
+            "total-ram-align-left",
             "wallpaper-dim-overlay",
             "wallpaper-blur"
     };

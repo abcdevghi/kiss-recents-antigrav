@@ -406,7 +406,7 @@
     </string-array>
     <string name="menu_keep_alive">Don’t clear</string>
     <string name="menu_keep_alive_off">Allow clearing</string>
-    <string name="keep_alive_label">Not cleared</string>
+    <string name="keep_alive_label">\u2665</string>
     <string name="menu_split_screen">Split screen</string>
     <string name="menu_popup_view">Pop-up</string>
     <string name="toast_multiwindow_error">Unable to open %s in multi-window</string>
@@ -479,7 +479,12 @@
     <string name="show_scrollbar_title">Draggable scrollbar</string>
     <string name="show_scrollbar_summary">Show a dynamic auto-hiding position scrollbar on the left edge</string>
     <string name="show_total_ram_title">Show total RAM</string>
-    <string name="show_total_ram_summary">Display used and total device RAM between the bottom buttons</string>
+    <string name="show_total_ram_summary">Display used and total device RAM on the bottom bar</string>
+    <string name="total_ram_align_left_title">Align total RAM left</string>
+    <string name="total_ram_align_left_summary">Place total RAM next to the KISS circle instead of centered</string>
+    <string name="hide_bar_title">Hide bar</string>
+    <string name="hide_bar_summary">Make the bottom bar background transparent instead of opaque</string>
+    <string name="quick_config_empty">Empty</string>
     <string name="show_entry_ram_title">Show RAM per app</string>
     <string name="show_entry_ram_summary">Display memory usage on each entry</string>
     <string name="ram_history_sort_title">RAM-History-Dead sort</string>

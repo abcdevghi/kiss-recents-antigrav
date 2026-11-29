@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -50,6 +51,11 @@ public class RecentsHook implements IXposedHookZygoteInit, IXposedHookLoadPackag
     private static final String[] SYSTEM_UI_CLASSES = {
             "com.android.systemui.recents.OverviewProxyRecentsImpl",
             "com.android.systemui.recents.Recents"
+    };
+    private static final String[] KEY_BUTTON_CLASSES = {
+            "com.android.systemui.navigationbar.views.buttons.KeyButtonView",
+            "com.android.systemui.navigationbar.buttons.KeyButtonView",
+            "com.android.systemui.statusbar.policy.KeyButtonView"
     };
     private static final String SPLIT_SCREEN_CONTROLLER = "com.android.wm.shell.splitscreen.SplitScreenController";
 
@@ -120,9 +126,58 @@ public class RecentsHook implements IXposedHookZygoteInit, IXposedHookLoadPackag
         if (!hooked) {
             HookLog.log("SystemUI: nothing hooked");
         }
+        hookHomeButton(classLoader);
         hookSplitScreenController(classLoader);
         if (BuildConfig.DEBUG && ENABLE_DISCOVERY) {
             RecentsDiscovery.run("SystemUI", classLoader, SYSTEM_UI_CLASS_PATTERN);
+        }
+    }
+
+    private static void hookHomeButton(ClassLoader classLoader) {
+        for (String className : KEY_BUTTON_CLASSES) {
+            Class<?> clazz = XposedHelpers.findClassIfExists(className, classLoader);
+            if (clazz == null) {
+                continue;
+            }
+            final Field codeField = findIntField(clazz, "mCode", "mKeyCode");
+            if (codeField == null) {
+                HookLog.debug("SystemUI: " + className + " has no mCode field");
+                continue;
+            }
+            XC_MethodHook sendEventHook = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.thisObject == null || param.args == null || param.args.length < 2) {
+                        return;
+                    }
+                    if (!(param.args[0] instanceof Integer) || !(param.args[1] instanceof Integer)) {
+                        return;
+                    }
+                    int action = (Integer) param.args[0];
+                    int flags = (Integer) param.args[1];
+                    if (action != KeyEvent.ACTION_UP
+                            || (flags & (KeyEvent.FLAG_CANCELED | KeyEvent.FLAG_CANCELED_LONG_PRESS | KeyEvent.FLAG_LONG_PRESS)) != 0) {
+                        return;
+                    }
+                    try {
+                        if (codeField.getInt(param.thisObject) != KeyEvent.KEYCODE_HOME) {
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                        return;
+                    }
+                    if (RecentsBridgeService.tryInterceptHomeButton()) {
+                        param.args[1] = Integer.valueOf(flags | KeyEvent.FLAG_CANCELED);
+                        HookLog.debug("SystemUI: deferred Home release for KISS exit animation");
+                    }
+                }
+            };
+            boolean hookedThreeArg = hookMethodIfPresent(clazz, "sendEvent", sendEventHook, int.class, int.class, long.class);
+            if (hookedThreeArg) {
+                HookLog.log("SystemUI: hooked " + className + ".sendEvent(int, int, long)");
+            } else if (hookMethodIfPresent(clazz, "sendEvent", sendEventHook, int.class, int.class)) {
+                HookLog.log("SystemUI: hooked " + className + ".sendEvent(int, int)");
+            }
         }
     }
 
@@ -146,6 +201,22 @@ public class RecentsHook implements IXposedHookZygoteInit, IXposedHookLoadPackag
         } catch (Throwable t) {
             HookLog.log("SystemUI: cannot hook SplitScreenController: " + t);
         }
+    }
+
+    private static Field findIntField(Class<?> clazz, String... names) {
+        for (Class<?> c = clazz; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (String name : names) {
+                try {
+                    Field field = c.getDeclaredField(name);
+                    if (field.getType() == int.class) {
+                        field.setAccessible(true);
+                        return field;
+                    }
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+        }
+        return null;
     }
 
     private static boolean hookMethodIfPresent(Class<?> clazz, String methodName, XC_MethodHook callback, Class<?>... parameterTypes) {

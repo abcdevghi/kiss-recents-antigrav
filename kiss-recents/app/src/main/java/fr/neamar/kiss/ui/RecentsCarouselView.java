@@ -84,6 +84,9 @@ public class RecentsCarouselView extends FrameLayout {
 
         default void onOpenSesameProgress(float progress) {
         }
+
+        default void onLaunchTransitionChanged(float alphaFactor, float translationXPx) {
+        }
     }
 
     private enum DragMode {
@@ -898,6 +901,7 @@ public class RecentsCarouselView extends FrameLayout {
                 cancelAnimator(launchEntranceAnimator);
                 pendingLaunchEntrance = false;
                 launchEntranceProgress = 1f;
+                notifyLaunchTransition();
                 layoutCarousel();
             }
         }
@@ -1069,18 +1073,35 @@ public class RecentsCarouselView extends FrameLayout {
         return animatingClearAll || animatingSingleDismiss || reflowProgress < 1f || openSesameActive || launchExitActive;
     }
 
+    public boolean isHomeExitActive() {
+        return launchExitActive;
+    }
+
     public boolean startHomeExitAnimation(@NonNull Runnable onComplete) {
+        return startHomeExitAnimation(onComplete, false);
+    }
+
+    public boolean startHomeExitAnimation(@NonNull Runnable onComplete, boolean allowWhenEmpty) {
         if (launchExitActive) {
             return true;
         }
-        if (!launchEntranceAnim || openSesameActive || animatingClearAll || animatingSingleDismiss
-                || getItemCount() == 0 || getWidth() <= 0 || getHeight() <= 0) {
+        if (!launchEntranceAnim || openSesameActive || animatingClearAll || animatingSingleDismiss) {
             return false;
         }
-        boolean hasAnyVisible = (bannerView != null && bannerView.getVisibility() == View.VISIBLE)
-                || boundUnfocusedViews.size() > 0;
-        if (!hasAnyVisible) {
-            return false;
+        int count = getItemCount();
+        if (count == 0) {
+            if (!allowWhenEmpty) {
+                return false;
+            }
+        } else {
+            if (getWidth() <= 0 || getHeight() <= 0) {
+                return false;
+            }
+            boolean hasAnyVisible = (bannerView != null && bannerView.getVisibility() == View.VISIBLE)
+                    || boundUnfocusedViews.size() > 0;
+            if (!hasAnyVisible) {
+                return false;
+            }
         }
         removeCallbacks(flingTick);
         removeCallbacks(stabilizeThumbnailsRunnable);
@@ -1107,12 +1128,14 @@ public class RecentsCarouselView extends FrameLayout {
         launchExitActive = true;
         launchExitProgress = 0f;
         launchExitEndAction = onComplete;
+        notifyLaunchTransition();
         cancelAnimator(launchExitAnimator);
         launchExitAnimator = ValueAnimator.ofFloat(0f, 1f);
         launchExitAnimator.setDuration(LAUNCH_EXIT_DURATION_MS);
         launchExitAnimator.setInterpolator(LINEAR);
         launchExitAnimator.addUpdateListener(anim -> {
             launchExitProgress = (float) anim.getAnimatedValue();
+            notifyLaunchTransition();
             layoutCarousel();
         });
         launchExitAnimator.addListener(new AnimatorListenerAdapter() {
@@ -1121,6 +1144,7 @@ public class RecentsCarouselView extends FrameLayout {
                 Runnable endAction = launchExitEndAction;
                 launchExitEndAction = null;
                 launchExitProgress = 1f;
+                notifyLaunchTransition();
                 layoutCarousel();
                 launchExitActive = false;
                 if (endAction != null) {
@@ -1138,6 +1162,7 @@ public class RecentsCarouselView extends FrameLayout {
             launchExitActive = false;
             launchExitProgress = 0f;
             cancelAnimator(launchExitAnimator);
+            notifyLaunchTransition();
             layoutCarousel();
         } else {
             cancelAnimator(launchExitAnimator);
@@ -1201,7 +1226,7 @@ public class RecentsCarouselView extends FrameLayout {
         launchExitProgress = 0f;
         animatingClearAll = false;
         clearAllProgress = 0f;
-        clearAllDismissRanks.clear();
+        bannerBoundAdapterPos = -1;
         launchEntranceProgress = 1f;
         pendingLaunchEntrance = launchEntranceAnim;
         pendingPlainListInitialScroll = isPlainListMode();
@@ -1218,6 +1243,7 @@ public class RecentsCarouselView extends FrameLayout {
             bannerView.invalidateOutline();
             bannerView.setVisibility(View.GONE);
         }
+        notifyLaunchTransition();
         invalidateViewport();
     }
 
@@ -1253,13 +1279,20 @@ public class RecentsCarouselView extends FrameLayout {
             launchExitProgress = 0f;
             cancelAnimator(launchExitAnimator);
             cancelAnimator(launchEntranceAnimator);
-            launchEntranceProgress = 1f;
             horizontalSwipePx = 0f;
             contextMenuProgress = 0f;
             dismissingVisualIndex = -1;
             dismissingDx = 0f;
             contextMenuLayer.setVisibility(View.GONE);
             clearAllItemViews();
+            if (launchEntranceAnim && pendingLaunchEntrance) {
+                pendingLaunchEntrance = false;
+                startLaunchEntranceAnimation();
+            } else {
+                pendingLaunchEntrance = false;
+                launchEntranceProgress = 1f;
+                notifyLaunchTransition();
+            }
             return;
         }
 
@@ -1313,6 +1346,7 @@ public class RecentsCarouselView extends FrameLayout {
             pendingLaunchEntrance = false;
             cancelAnimator(launchEntranceAnimator);
             launchEntranceProgress = 1f;
+            notifyLaunchTransition();
             startReflowAnimation();
         } else {
             reflowStarts.clear();
@@ -1324,6 +1358,7 @@ public class RecentsCarouselView extends FrameLayout {
                 pendingLaunchEntrance = false;
                 cancelAnimator(launchEntranceAnimator);
                 launchEntranceProgress = 1f;
+                notifyLaunchTransition();
             }
         }
         layoutCarousel();
@@ -1333,21 +1368,42 @@ public class RecentsCarouselView extends FrameLayout {
     private void startLaunchEntranceAnimation() {
         cancelAnimator(launchEntranceAnimator);
         launchEntranceProgress = 0f;
+        notifyLaunchTransition();
         launchEntranceAnimator = ValueAnimator.ofFloat(0f, 1f);
         launchEntranceAnimator.setDuration(LAUNCH_ENTRANCE_DURATION_MS);
         launchEntranceAnimator.setInterpolator(LINEAR);
         launchEntranceAnimator.addUpdateListener(anim -> {
             launchEntranceProgress = (float) anim.getAnimatedValue();
+            notifyLaunchTransition();
             layoutCarousel();
         });
         launchEntranceAnimator.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
                 launchEntranceProgress = 1f;
+                notifyLaunchTransition();
                 layoutCarousel();
             }
         });
         launchEntranceAnimator.start();
+    }
+
+    private void notifyLaunchTransition() {
+        if (callback == null) {
+            return;
+        }
+        if (launchExitActive) {
+            float slideEased = EXIT_EASE_IN.getInterpolation(launchExitProgress);
+            float fadeRaw = clamp(launchExitProgress / 0.90f, 0f, 1f);
+            float fadeEased = FAST_OUT_SLOW_IN.getInterpolation(fadeRaw);
+            callback.onLaunchTransitionChanged(1f - fadeEased, launchSlideDistancePx * slideEased);
+        } else if (launchEntranceAnim && (pendingLaunchEntrance || launchEntranceProgress < 1f)) {
+            float p = pendingLaunchEntrance ? 0f : launchEntranceProgress;
+            float eased = ENTRANCE_EASE_OUT.getInterpolation(p);
+            callback.onLaunchTransitionChanged(eased, launchSlideDistancePx * (1f - eased));
+        } else {
+            callback.onLaunchTransitionChanged(1f, 0f);
+        }
     }
 
     private int resolveDefaultAdapterPos(int count) {
@@ -1457,6 +1513,7 @@ public class RecentsCarouselView extends FrameLayout {
         updateContextMenuVisibilityAndLayout();
         pendingLaunchEntrance = false;
         launchEntranceProgress = 1f;
+        notifyLaunchTransition();
         int count = adapter.getCount();
         final List<Result<?>> toDismiss = new ArrayList<>();
         for (int i = 0; i < count; i++) {
@@ -1620,6 +1677,7 @@ public class RecentsCarouselView extends FrameLayout {
         clearAllProgress = 0f;
         clearAllDismissRanks.clear();
         launchEntranceProgress = 1f;
+        notifyLaunchTransition();
         inFlightSnapshots.clear();
         recycledUnfocusedViews.clear();
         recycledUnfocusedBannerViews.clear();
@@ -3886,6 +3944,7 @@ public class RecentsCarouselView extends FrameLayout {
         cancelAnimator(launchEntranceAnimator);
         pendingLaunchEntrance = false;
         launchEntranceProgress = 1f;
+        notifyLaunchTransition();
 
         View sourceRectView = tappedView != null ? tappedView : bannerView;
         if (sourceRectView != null) {

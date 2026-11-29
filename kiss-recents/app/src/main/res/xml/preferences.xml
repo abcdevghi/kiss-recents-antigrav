@@ -148,6 +148,11 @@
             app:key="clear-all-keep-history"
             app:summary="@string/clear_all_keep_history_summary"
             app:title="@string/clear_all_keep_history_title" />
+        <androidx.preference.SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="hide-bar"
+            app:summary="@string/hide_bar_summary"
+            app:title="@string/hide_bar_title" />
     </PreferenceCategory>
 
     <PreferenceCategory app:title="@string/pref_category_memory_wallpaper">
@@ -161,6 +166,12 @@
             app:key="show-total-ram"
             app:summary="@string/show_total_ram_summary"
             app:title="@string/show_total_ram_title" />
+        <androidx.preference.SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:dependency="show-total-ram"
+            app:key="total-ram-align-left"
+            app:summary="@string/total_ram_align_left_summary"
+            app:title="@string/total_ram_align_left_title" />
         <androidx.preference.SwitchPreferenceCompat
             app:defaultValue="false"
             app:key="wallpaper-dim-overlay"

@@ -12,15 +12,28 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.database.DataSetObserver;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.IBinder;
+import android.os.Parcel;
 import android.os.PowerManager;
+import android.os.RemoteException;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.text.format.Formatter;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.window.SplashScreenView;
 
@@ -29,6 +42,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.ColorUtils;
 import androidx.fragment.app.DialogFragment;
 import androidx.preference.PreferenceManager;
 
@@ -48,6 +62,7 @@ import fr.neamar.kiss.settings.ConfigSlots;
 import fr.neamar.kiss.ui.ListPopup;
 import fr.neamar.kiss.ui.RecentsCarouselView;
 import fr.neamar.kiss.ui.WallpaperClearLayout;
+import fr.neamar.kiss.utils.DrawableUtils;
 import fr.neamar.kiss.utils.Log;
 import fr.neamar.kiss.utils.RecentsBridgeClient;
 import fr.neamar.kiss.utils.SystemBars;
@@ -82,7 +97,9 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     private WallpaperClearLayout rootLayout;
     private View listContainer;
     private View searchBarView;
-    private TextView homeBarView;
+    private View homeBarView;
+    private TextView maxRamText;
+    private LinearLayout quickConfigBar;
     private View emptyListView;
     private View launcherButton;
     private View loaderSpinner;
@@ -101,17 +118,45 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     private boolean lastReverseOrder;
     private boolean lastSelectedBanner;
     private boolean lastCarouselArc;
+    private boolean lastRamHistorySort;
     private boolean lastWallpaperEnabled;
     private boolean lastDimOverlay;
     private boolean lastBlurEnabled;
     private boolean lastNativeBlur;
     private boolean lastHasCachedBlur;
+    private float launchTransitionAlpha = 1f;
+    private float launchTransitionTx = 0f;
+    private float openSesameFadeAlpha = 1f;
     private long lastRecentsPress;
     private long sessionStartUptimeMs;
     private long lastPausedUptimeMs;
     @Nullable
     private BroadcastReceiver screenLockReceiver;
     private final Runnable updateRamRunnable = this::updateTotalRamDisplay;
+    private final IBinder homeExitBinder = new Binder() {
+        @Override
+        protected boolean onTransact(int code, @NonNull Parcel data, @Nullable Parcel reply, int flags)
+                throws RemoteException {
+            if (code == INTERFACE_TRANSACTION) {
+                if (reply != null) {
+                    reply.writeString(RecentsBridgeClient.HOME_LISTENER_DESCRIPTOR);
+                }
+                return true;
+            }
+            if (code == RecentsBridgeClient.CB_ON_HOME_PRESSED) {
+                data.enforceInterface(RecentsBridgeClient.HOME_LISTENER_DESCRIPTOR);
+                runOnUiThread(() -> {
+                    if (!resumed || isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    dismissPopup();
+                    goHome();
+                });
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -155,6 +200,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         listContainer = findViewById(R.id.resultLayout);
         searchBarView = findViewById(R.id.searchEditLayout);
         homeBarView = findViewById(R.id.homeBar);
+        maxRamText = findViewById(R.id.maxRamText);
+        quickConfigBar = findViewById(R.id.quickConfigBar);
         carousel = findViewById(R.id.recentsCarousel);
         carousel.setTransparentViewport(wallpaperEnabled);
         syncWallpaperEffects(true);
@@ -199,9 +246,9 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                 userInteractedInRecents = true;
                 stopApps(results);
                 adapter.removeResults(results);
-                if (homeBarView != null) {
-                    homeBarView.removeCallbacks(updateRamRunnable);
-                    homeBarView.postDelayed(updateRamRunnable, 350L);
+                if (maxRamText != null) {
+                    maxRamText.removeCallbacks(updateRamRunnable);
+                    maxRamText.postDelayed(updateRamRunnable, 350L);
                 }
             }
 
@@ -210,6 +257,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                 explicitlyNavigatedAway = true;
                 resetCarouselOnNextResume = true;
                 resetRecentsPressState();
+                updateHomeExitListener();
                 if (sourceView != null && Boolean.TRUE.equals(sourceView.getTag(R.id.banner_scrim))) {
                     disableActivityTransition();
                 }
@@ -227,6 +275,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                 explicitlyNavigatedAway = true;
                 resetCarouselOnNextResume = true;
                 resetRecentsPressState();
+                updateHomeExitListener();
             }
 
             @Override
@@ -236,9 +285,11 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
 
             @Override
             public void onOpenSesameProgress(float progress) {
+                openSesameFadeAlpha = Math.max(0f, 1f - progress * 2.2f);
                 if (searchBarView != null) {
-                    searchBarView.setAlpha(Math.max(0f, 1f - progress * 2.2f));
+                    searchBarView.setAlpha(openSesameFadeAlpha);
                 }
+                applyMaxRamTransforms();
                 if (listContainer != null) {
                     if (progress > 0f) {
                         listContainer.setClipToOutline(false);
@@ -248,8 +299,16 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                     }
                 }
             }
+
+            @Override
+            public void onLaunchTransitionChanged(float alphaFactor, float translationXPx) {
+                launchTransitionAlpha = alphaFactor;
+                launchTransitionTx = translationXPx;
+                applyMaxRamTransforms();
+            }
         });
         carousel.setAdapter(adapter);
+        carousel.resetSelection();
 
         // Show a message when nothing is open
         adapter.registerDataSetObserver(new DataSetObserver() {
@@ -283,12 +342,14 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         searchBarView.setOnClickListener(v -> goHome());
         homeBarView.setOnClickListener(v -> goHome());
 
-        // Left button: settings
+        // Left button: settings on tap, quick config load on horizontal drag
         launcherButton.setOnClickListener(v -> {
             explicitlyNavigatedAway = true;
             resetRecentsPressState();
+            updateHomeExitListener();
             startActivity(new Intent(this, SettingsActivity.class));
         });
+        setupLauncherQuickConfigDrag();
 
         // Right button: clear all recents
         clearButton.setOnClickListener(v -> {
@@ -341,6 +402,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         syncWallpaperEffects(false);
         syncFeaturePrefs(false);
         updateTotalRamDisplay();
+        updateHomeExitListener();
 
         if (KissApplication.getApplication(this).getDataHandler().isAllProvidersLoaded()) {
             displayLoader(false);
@@ -362,6 +424,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        updateHomeExitListener();
+        hideQuickConfigBar();
         lastPausedUptimeMs = SystemClock.uptimeMillis();
         if (!explicitlyNavigatedAway && isDeviceLockedOrScreenOff()) {
             triggerLockToHome();
@@ -373,6 +437,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         super.onStop();
         started = false;
         resumed = false;
+        updateHomeExitListener();
+        hideQuickConfigBar();
         if (!explicitlyNavigatedAway && !lockedWhileInRecents && isDeviceLockedOrScreenOff()) {
             triggerLockToHome();
         } else if (!lockedWhileInRecents) {
@@ -421,6 +487,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         syncWallpaperEffects(false);
         syncFeaturePrefs(false);
         updateTotalRamDisplay();
+        updateHomeExitListener();
         handleRecentsPress(intent, false, wasNavigatedAway);
     }
 
@@ -457,13 +524,19 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         if (!initial && (focusCurrent != lastFocusCurrentApp
                 || reverseOrder != lastReverseOrder
                 || selectedBanner != lastSelectedBanner
-                || carouselArc != lastCarouselArc)) {
+                || carouselArc != lastCarouselArc
+                || ramHistorySort != lastRamHistorySort)) {
             resetCarouselOnNextResume = true;
         }
         lastFocusCurrentApp = focusCurrent;
         lastReverseOrder = reverseOrder;
         lastSelectedBanner = selectedBanner;
         lastCarouselArc = carouselArc;
+        lastRamHistorySort = ramHistorySort;
+
+        if (!initial && searchBarView != null && listContainer != null) {
+            Appearance.applyRoundedCorners(prefs, searchBarView, listContainer);
+        }
 
         carousel.setSelectedBanner(selectedBanner);
         carousel.setMoreBanners(moreBanners, moreBannersAll, moreBannersCalculatedSize);
@@ -485,15 +558,21 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         carousel.setRamHistorySort(ramHistorySort, ramHistorySeparators);
         carousel.setFocusCurrentApp(focusCurrent);
         carousel.setReverseOrder(reverseOrder);
+
+        if (!initial) {
+            updateHomeExitListener();
+        }
     }
 
     private void resetOpenSesameUi() {
         if (carousel != null) {
             carousel.resetOpenSesame();
         }
+        openSesameFadeAlpha = 1f;
         if (searchBarView != null) {
             searchBarView.setAlpha(1f);
         }
+        applyMaxRamTransforms();
         if (listContainer != null) {
             listContainer.setTranslationZ(0f);
             if (prefs != null) {
@@ -502,32 +581,359 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         }
     }
 
+    private void applyMaxRamTransforms() {
+        if (maxRamText == null) {
+            return;
+        }
+        maxRamText.setAlpha(0.8f * launchTransitionAlpha * openSesameFadeAlpha);
+        maxRamText.setTranslationX(launchTransitionTx);
+    }
+
     private void updateTotalRamDisplay() {
-        if (homeBarView == null || prefs == null) {
+        if (maxRamText == null || prefs == null) {
             return;
         }
         if (!prefs.getBoolean("show-total-ram", false)) {
-            homeBarView.setText("");
+            maxRamText.setText("");
+            maxRamText.setVisibility(View.GONE);
             return;
         }
         ActivityManager am = ContextCompat.getSystemService(this, ActivityManager.class);
         if (am == null) {
-            homeBarView.setText("");
+            maxRamText.setText("");
+            maxRamText.setVisibility(View.GONE);
             return;
         }
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
         am.getMemoryInfo(mi);
         if (mi.totalMem <= 0L) {
-            homeBarView.setText("");
+            maxRamText.setText("");
+            maxRamText.setVisibility(View.GONE);
             return;
         }
         long usedBytes = Math.max(0L, mi.totalMem - mi.availMem);
         String usedStr = Formatter.formatShortFileSize(this, usedBytes);
         String totalStr = Formatter.formatShortFileSize(this, mi.totalMem);
-        homeBarView.setGravity(Gravity.CENTER);
-        homeBarView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        homeBarView.setAlpha(0.8f);
-        homeBarView.setText(getString(R.string.total_ram_format, usedStr, totalStr));
+        boolean alignLeft = prefs.getBoolean("total-ram-align-left", false);
+        int defaultPadH = getResources().getDimensionPixelSize(R.dimen.launcher_button_width);
+        int startPad = alignLeft ? DrawableUtils.dpToPx(this, 42f) : defaultPadH;
+        maxRamText.setPaddingRelative(startPad, 0, defaultPadH, 0);
+        maxRamText.setGravity(alignLeft ? (Gravity.START | Gravity.CENTER_VERTICAL) : Gravity.CENTER);
+        maxRamText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        maxRamText.setText(getString(R.string.total_ram_format, usedStr, totalStr));
+        maxRamText.setVisibility(View.VISIBLE);
+        applyMaxRamTransforms();
+    }
+
+    private void updateHomeExitListener() {
+        boolean enable = resumed
+                && !explicitlyNavigatedAway
+                && !lockedWhileInRecents
+                && prefs != null
+                && prefs.getBoolean("launch-entrance-anim", false)
+                && (carousel == null || !carousel.isHomeExitActive());
+        RecentsBridgeClient.setHomeExitListener(enable ? homeExitBinder : null, enable);
+    }
+
+    private void setupLauncherQuickConfigDrag() {
+        if (launcherButton == null || quickConfigBar == null) {
+            return;
+        }
+        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        final float cancelZonePx = DrawableUtils.dpToPx(this, 24f);
+        final float maxTugPx = DrawableUtils.dpToPx(this, 10f);
+        final List<Integer> optionSlots = new ArrayList<>(ConfigSlots.SLOT_COUNT + 1);
+        final List<TextView> optionViews = new ArrayList<>(ConfigSlots.SLOT_COUNT + 1);
+        final int[] barScreenLoc = new int[2];
+
+        launcherButton.setOnTouchListener(new View.OnTouchListener() {
+            private float downRawX;
+            private float downRawY;
+            private boolean dragging;
+            private boolean disallowed;
+            private int activeOptionIdx = -1;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (v.getVisibility() != View.VISIBLE) {
+                    return false;
+                }
+                boolean isRtl = rootLayout != null && rootLayout.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downRawX = event.getRawX();
+                        downRawY = event.getRawY();
+                        dragging = false;
+                        disallowed = false;
+                        activeOptionIdx = -1;
+                        return false;
+
+                    case MotionEvent.ACTION_MOVE: {
+                        float rawDx = event.getRawX() - downRawX;
+                        float rawDy = event.getRawY() - downRawY;
+                        float inwardDx = isRtl ? -rawDx : rawDx;
+                        if (!dragging) {
+                            if (Math.abs(rawDy) > touchSlop && Math.abs(rawDy) > Math.abs(rawDx)) {
+                                disallowed = true;
+                                return false;
+                            }
+                            if (disallowed || inwardDx <= touchSlop || Math.abs(rawDx) <= Math.abs(rawDy)) {
+                                return false;
+                            }
+                            dragging = true;
+                            v.setPressed(false);
+                            ViewParent parent = v.getParent();
+                            if (parent != null) {
+                                parent.requestDisallowInterceptTouchEvent(true);
+                            }
+                            populateQuickConfigOptions(optionSlots, optionViews);
+                            showQuickConfigBar();
+                        }
+
+                        float tugRatio = Math.max(-1f, Math.min(1f, inwardDx / (cancelZonePx * 3f)));
+                        float signedTug = (isRtl ? -1f : 1f) * tugRatio * maxTugPx;
+                        v.setTranslationX(signedTug);
+                        v.setScaleX(1.06f);
+                        v.setScaleY(1.06f);
+
+                        int nextIdx = resolveQuickConfigHover(
+                                event.getRawX(), inwardDx, cancelZonePx, isRtl, optionViews, barScreenLoc);
+                        if (nextIdx != activeOptionIdx) {
+                            activeOptionIdx = nextIdx;
+                            updateQuickConfigHighlight(optionViews, activeOptionIdx);
+                            if (activeOptionIdx >= 0) {
+                                v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                            }
+                        }
+                        return true;
+                    }
+
+                    case MotionEvent.ACTION_UP: {
+                        if (!dragging) {
+                            return false;
+                        }
+                        int chosenIdx = activeOptionIdx;
+                        int chosenSlot = (chosenIdx >= 0 && chosenIdx < optionSlots.size())
+                                ? optionSlots.get(chosenIdx) : Integer.MIN_VALUE;
+                        resetDragVisuals(v);
+                        hideQuickConfigBar();
+                        dragging = false;
+                        activeOptionIdx = -1;
+                        if (chosenSlot != Integer.MIN_VALUE) {
+                            int haptic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                                    ? HapticFeedbackConstants.CONFIRM
+                                    : HapticFeedbackConstants.CLOCK_TICK;
+                            v.performHapticFeedback(haptic);
+                            applyQuickConfigSlot(chosenSlot);
+                        }
+                        return true;
+                    }
+
+                    case MotionEvent.ACTION_CANCEL:
+                        if (!dragging) {
+                            return false;
+                        }
+                        resetDragVisuals(v);
+                        hideQuickConfigBar();
+                        dragging = false;
+                        activeOptionIdx = -1;
+                        return true;
+
+                    default:
+                        return dragging;
+                }
+            }
+
+            private void resetDragVisuals(View v) {
+                v.setTranslationX(0f);
+                v.setScaleX(1f);
+                v.setScaleY(1f);
+            }
+        });
+    }
+
+    private void populateQuickConfigOptions(List<Integer> optionSlots, List<TextView> optionViews) {
+        optionSlots.clear();
+        optionViews.clear();
+        quickConfigBar.removeAllViews();
+
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(0xDD1A1D24);
+        barBg.setCornerRadius(DrawableUtils.dpToPx(this, 20f));
+        barBg.setStroke(Math.max(1, DrawableUtils.dpToPx(this, 1f)), 0x33FFFFFF);
+        quickConfigBar.setBackground(barBg);
+        int pad = DrawableUtils.dpToPx(this, 4f);
+        quickConfigBar.setPadding(pad, pad, pad, pad);
+
+        for (int i = 0; i < ConfigSlots.SLOT_COUNT; i++) {
+            ConfigSlots.SlotInfo info = ConfigSlots.getSlotInfo(this, i);
+            if (!info.empty) {
+                String label = info.name != null
+                        ? info.name
+                        : getString(R.string.config_slot_default_title, i + 1);
+                addQuickConfigChip(i, label, optionSlots, optionViews);
+            }
+        }
+        addQuickConfigChip(-1, getString(R.string.quick_config_empty), optionSlots, optionViews);
+        updateQuickConfigHighlight(optionViews, -1);
+    }
+
+    private void addQuickConfigChip(int slotIndex, String label,
+                                    List<Integer> optionSlots, List<TextView> optionViews) {
+        TextView chip = new TextView(this);
+        chip.setText(label);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setMaxWidth(DrawableUtils.dpToPx(this, 108f));
+        chip.setGravity(Gravity.CENTER);
+        int padH = DrawableUtils.dpToPx(this, 11f);
+        int padV = DrawableUtils.dpToPx(this, 6f);
+        chip.setPadding(padH, padV, padH, padV);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        int gap = DrawableUtils.dpToPx(this, 2f);
+        lp.setMarginStart(gap);
+        lp.setMarginEnd(gap);
+        quickConfigBar.addView(chip, lp);
+        optionSlots.add(slotIndex);
+        optionViews.add(chip);
+    }
+
+    private void updateQuickConfigHighlight(List<TextView> optionViews, int activeIdx) {
+        int accent = UIColors.getPrimaryColor(this);
+        if (Color.alpha(accent) == 0) {
+            accent = UIColors.COLOR_DEFAULT;
+        }
+        int activeText = ColorUtils.calculateContrast(Color.BLACK, accent)
+                >= ColorUtils.calculateContrast(Color.WHITE, accent) ? Color.BLACK : Color.WHITE;
+        float radius = DrawableUtils.dpToPx(this, 16f);
+
+        for (int i = 0; i < optionViews.size(); i++) {
+            TextView chip = optionViews.get(i);
+            if (i == activeIdx) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(accent);
+                bg.setCornerRadius(radius);
+                chip.setBackground(bg);
+                chip.setTextColor(activeText);
+            } else {
+                chip.setBackground(null);
+                chip.setTextColor(0xD9FFFFFF);
+            }
+        }
+    }
+
+    private int resolveQuickConfigHover(float rawX, float inwardDx, float cancelZonePx,
+                                        boolean isRtl, List<TextView> optionViews, int[] barLoc) {
+        if (optionViews.isEmpty() || inwardDx < cancelZonePx) {
+            return -1;
+        }
+        if (quickConfigBar.getWidth() > 0) {
+            quickConfigBar.getLocationOnScreen(barLoc);
+            float localX = rawX - barLoc[0];
+            for (int i = 0; i < optionViews.size(); i++) {
+                View chip = optionViews.get(i);
+                if (localX >= chip.getLeft() && localX <= chip.getRight()) {
+                    return i;
+                }
+            }
+            View first = optionViews.get(0);
+            View last = optionViews.get(optionViews.size() - 1);
+            if (isRtl) {
+                if (localX > first.getRight()) {
+                    return 0;
+                }
+                if (localX < last.getLeft()) {
+                    return optionViews.size() - 1;
+                }
+            } else {
+                if (localX < first.getLeft()) {
+                    return 0;
+                }
+                if (localX > last.getRight()) {
+                    return optionViews.size() - 1;
+                }
+            }
+        }
+        float stepPx = DrawableUtils.dpToPx(this, 72f);
+        int idx = (int) ((inwardDx - cancelZonePx) / Math.max(1f, stepPx));
+        return Math.max(0, Math.min(optionViews.size() - 1, idx));
+    }
+
+    private void showQuickConfigBar() {
+        if (quickConfigBar == null) {
+            return;
+        }
+        quickConfigBar.animate().cancel();
+        quickConfigBar.setVisibility(View.VISIBLE);
+        quickConfigBar.setAlpha(0f);
+        quickConfigBar.setTranslationY(DrawableUtils.dpToPx(this, 6f));
+        quickConfigBar.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(110L)
+                .setListener(null)
+                .start();
+    }
+
+    private void hideQuickConfigBar() {
+        if (quickConfigBar == null || quickConfigBar.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        quickConfigBar.animate().cancel();
+        quickConfigBar.animate()
+                .alpha(0f)
+                .translationY(DrawableUtils.dpToPx(this, 4f))
+                .setDuration(100L)
+                .setListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        quickConfigBar.setVisibility(View.GONE);
+                        quickConfigBar.setAlpha(1f);
+                        quickConfigBar.setTranslationY(0f);
+                    }
+                })
+                .start();
+    }
+
+    private void applyQuickConfigSlot(int slotIndex) {
+        if (prefs == null) {
+            return;
+        }
+        boolean ok = slotIndex < 0
+                ? ConfigSlots.resetToEmptyConfig(this)
+                : ConfigSlots.loadSlot(this, slotIndex);
+        if (!ok) {
+            return;
+        }
+        boolean prevFocus = lastFocusCurrentApp;
+        boolean prevReverse = lastReverseOrder;
+        boolean prevBanner = lastSelectedBanner;
+        boolean prevArc = lastCarouselArc;
+        boolean prevRamSort = lastRamHistorySort;
+
+        Appearance.applyRoundedCorners(prefs, searchBarView, listContainer);
+        syncWallpaperEffects(false);
+        syncFeaturePrefs(false);
+        resetCarouselOnNextResume = false;
+        updateTotalRamDisplay();
+        updateHomeExitListener();
+
+        boolean needsReset = (lastFocusCurrentApp != prevFocus)
+                || (lastReverseOrder != prevReverse)
+                || (lastSelectedBanner != prevBanner)
+                || (lastCarouselArc != prevArc)
+                || (lastRamHistorySort != prevRamSort);
+        if (carousel != null) {
+            if (needsReset) {
+                carousel.closeContextMenu();
+                carousel.resetSelection();
+            } else {
+                carousel.refreshAllBoundItems();
+            }
+        }
+        updateSearchRecords();
     }
 
     private void resetRecentsPressState() {
@@ -603,6 +1009,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         explicitlyNavigatedAway = true;
         resetCarouselOnNextResume = true;
         resetRecentsPressState();
+        updateHomeExitListener();
         HistorySearcher.clearDismissed(target.packageName);
         if (target.taskId > 0) {
             HistorySearcher.clearDismissedTask(target.taskId);
@@ -612,9 +1019,10 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
 
     @Override
     protected void onDestroy() {
+        RecentsBridgeClient.setHomeExitListener(null, false);
         unregisterScreenLockReceiver();
-        if (homeBarView != null) {
-            homeBarView.removeCallbacks(updateRamRunnable);
+        if (maxRamText != null) {
+            maxRamText.removeCallbacks(updateRamRunnable);
         }
         super.onDestroy();
         if (adapter == null) {
@@ -639,10 +1047,12 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     }
 
     private void goHome() {
-        if (carousel != null && carousel.startHomeExitAnimation(() -> sendHomeIntent(true))) {
+        boolean allowEmptyExit = maxRamText != null && maxRamText.getVisibility() == View.VISIBLE;
+        if (carousel != null && carousel.startHomeExitAnimation(() -> sendHomeIntent(true), allowEmptyExit)) {
             explicitlyNavigatedAway = true;
             resetCarouselOnNextResume = true;
             resetRecentsPressState();
+            updateHomeExitListener();
             return;
         }
         sendHomeIntent(true);

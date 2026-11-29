@@ -148,9 +148,9 @@ public class AppResult extends ResultWithTags<AppPojo> {
         TextView tagsView = view.findViewById(R.id.item_app_tag);
         displayTags(context, fuzzyScore, tagsView);
         if (KeepAlive.isKept(context, pojo.packageName)) {
-            // Shown after the memory figure, when there is one
+            // Shown to the left of the memory figure, when there is one
             String kept = context.getString(R.string.keep_alive_label);
-            tagsView.setText(tagsView.getVisibility() == View.VISIBLE ? tagsView.getText() + " \u00b7 " + kept : kept);
+            tagsView.setText(tagsView.getVisibility() == View.VISIBLE ? kept + " " + tagsView.getText() : kept);
             tagsView.setVisibility(View.VISIBLE);
         }
 
@@ -495,7 +495,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
         boolean kept = KeepAlive.isKept(context, pojo.packageName);
         if (showRam && kept) {
             String ram = Formatter.formatShortFileSize(context, Math.max(0L, pojo.rssKb) * 1024L);
-            metaView.setText(ram + " \u00b7 " + context.getString(R.string.keep_alive_label));
+            metaView.setText(context.getString(R.string.keep_alive_label) + " " + ram);
             metaView.setVisibility(View.VISIBLE);
         } else if (showRam) {
             metaView.setText(Formatter.formatShortFileSize(context, Math.max(0L, pojo.rssKb) * 1024L));
@@ -562,7 +562,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
             return true;
         } else if (stringId == R.string.menu_keep_alive || stringId == R.string.menu_keep_alive_off) {
             KeepAlive.setKept(context, pojo.packageName, stringId == R.string.menu_keep_alive);
-            // Redraw the rows: the one that changed shows or hides "Not cleared"
+            // Redraw the rows: the one that changed shows or hides the keep-alive heart symbol
             parent.notifyDataSetChanged();
             return true;
         } else if (stringId == R.string.menu_split_screen) {

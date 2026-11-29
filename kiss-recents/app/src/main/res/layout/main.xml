@@ -89,10 +89,7 @@
             android:background="@android:color/transparent"
             android:clickable="true"
             android:contentDescription="@string/main_home"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:textColor="?attr/searchColor"
-            android:textSize="16sp" />
+            android:focusable="true" />
 
         <FrameLayout
             android:id="@id/rightHandSideButtonsWrapper"
@@ -129,5 +126,48 @@
         android:textSize="16sp"
         android:visibility="gone"
         tools:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/quickConfigBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_above="@id/searchEditLayout"
+        android:layout_alignParentStart="true"
+        android:layout_marginStart="10dp"
+        android:layout_marginLeft="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginRight="10dp"
+        android:layout_marginBottom="10dp"
+        android:clickable="false"
+        android:elevation="14dp"
+        android:focusable="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/maxRamText"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/bar_height"
+        android:layout_alignParentBottom="true"
+        android:layout_marginStart="10dp"
+        android:layout_marginLeft="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginRight="10dp"
+        android:layout_marginBottom="10dp"
+        android:clickable="false"
+        android:elevation="12dp"
+        android:ellipsize="end"
+        android:focusable="false"
+        android:gravity="center"
+        android:importantForAccessibility="no"
+        android:maxLines="1"
+        android:paddingStart="@dimen/launcher_button_width"
+        android:paddingLeft="@dimen/launcher_button_width"
+        android:paddingEnd="@dimen/launcher_button_width"
+        android:paddingRight="@dimen/launcher_button_width"
+        android:textColor="?attr/searchColor"
+        android:textSize="13sp"
+        android:visibility="gone" />
 
 </fr.neamar.kiss.ui.WallpaperClearLayout>
