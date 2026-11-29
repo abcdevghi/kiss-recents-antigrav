@@ -39,6 +39,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.graphics.drawable.DrawableCompat;
 
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -148,10 +149,14 @@ public class AppResult extends ResultWithTags<AppPojo> {
         TextView tagsView = view.findViewById(R.id.item_app_tag);
         displayTags(context, fuzzyScore, tagsView);
         if (KeepAlive.isKept(context, pojo.packageName)) {
-            // Shown to the left of the memory figure, when there is one
-            String kept = context.getString(R.string.keep_alive_label);
-            tagsView.setText(tagsView.getVisibility() == View.VISIBLE ? kept + " " + tagsView.getText() : kept);
+            boolean hasRamText = tagsView.getVisibility() == View.VISIBLE && tagsView.getText().length() > 0;
+            if (!hasRamText) {
+                tagsView.setText("");
+            }
+            applyKeepHeartDrawable(context, tagsView, hasRamText);
             tagsView.setVisibility(View.VISIBLE);
+        } else {
+            tagsView.setCompoundDrawablesRelative(null, null, null, null);
         }
 
         final ImageView appIcon = view.findViewById(R.id.item_app_icon);
@@ -494,18 +499,35 @@ public class AppResult extends ResultWithTags<AppPojo> {
         boolean showRam = isShowEntryRam(context);
         boolean kept = KeepAlive.isKept(context, pojo.packageName);
         if (showRam && kept) {
-            String ram = Formatter.formatShortFileSize(context, Math.max(0L, pojo.rssKb) * 1024L);
-            metaView.setText(context.getString(R.string.keep_alive_label) + " " + ram);
+            metaView.setText(Formatter.formatShortFileSize(context, Math.max(0L, pojo.rssKb) * 1024L));
+            applyKeepHeartDrawable(context, metaView, true);
             metaView.setVisibility(View.VISIBLE);
         } else if (showRam) {
+            metaView.setCompoundDrawablesRelative(null, null, null, null);
             metaView.setText(Formatter.formatShortFileSize(context, Math.max(0L, pojo.rssKb) * 1024L));
             metaView.setVisibility(View.VISIBLE);
         } else if (kept) {
-            metaView.setText(R.string.keep_alive_label);
+            metaView.setText("");
+            applyKeepHeartDrawable(context, metaView, false);
             metaView.setVisibility(View.VISIBLE);
         } else {
+            metaView.setCompoundDrawablesRelative(null, null, null, null);
             metaView.setVisibility(View.GONE);
         }
+    }
+
+    private static void applyKeepHeartDrawable(@NonNull Context context, @NonNull TextView textView, boolean hasFollowingText) {
+        Drawable raw = ContextCompat.getDrawable(context, R.drawable.ic_action_keep_filled);
+        if (raw == null) {
+            textView.setCompoundDrawablesRelative(null, null, null, null);
+            return;
+        }
+        Drawable heart = DrawableCompat.wrap(raw.mutate());
+        DrawableCompat.setTint(heart, textView.getCurrentTextColor());
+        int sizePx = Math.max(1, Math.round(textView.getTextSize() * 0.95f));
+        heart.setBounds(0, 0, sizePx, sizePx);
+        textView.setCompoundDrawablePadding(hasFollowingText ? Math.max(1, Math.round(textView.getTextSize() * 0.25f)) : 0);
+        textView.setCompoundDrawablesRelative(heart, null, null, null);
     }
 
     private static void applyBannerChrome(View bannerView, @Nullable View outlineView, float cornerRadius,

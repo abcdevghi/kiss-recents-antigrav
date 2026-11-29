@@ -600,16 +600,17 @@ public class RecentsCarouselView extends FrameLayout {
         contextMenuStepPx = DrawableUtils.dpToPx(context, 52f);
         maxScrollSwayPx = DrawableUtils.dpToPx(context, 14f);
         launchSlideDistancePx = DrawableUtils.dpToPx(context, 44f);
-        scrollbarHitWidthPx = DrawableUtils.dpToPx(context, 24f);
+        scrollbarHitWidthPx = DrawableUtils.dpToPx(context, 20f);
         scrollbarPaddingVPx = DrawableUtils.dpToPx(context, 18f);
-        scrollbarOffsetXPx = DrawableUtils.dpToPx(context, 7f);
-        scrollbarIdleWidthPx = DrawableUtils.dpToPx(context, 4f);
-        scrollbarActiveWidthPx = DrawableUtils.dpToPx(context, 6.5f);
-        scrollbarMinThumbPx = DrawableUtils.dpToPx(context, 28f);
+        float density = context.getResources().getDisplayMetrics().density;
+        scrollbarOffsetXPx = 4.5f * density;
+        scrollbarIdleWidthPx = Math.max(2f, 1.75f * density);
+        scrollbarActiveWidthPx = Math.max(3.5f, 3.25f * density);
+        scrollbarMinThumbPx = 22f * density;
         separatorGapPx = DrawableUtils.dpToPx(context, 20f);
 
         scrollbarTrackPaint.setStyle(Paint.Style.FILL);
-        scrollbarTrackPaint.setColor(0x28FFFFFF);
+        scrollbarTrackPaint.setColor(0x14FFFFFF);
         scrollbarThumbPaint.setStyle(Paint.Style.FILL);
         scrollbarThumbPaint.setColor(0xFFFFFFFF);
 
@@ -1769,7 +1770,8 @@ public class RecentsCarouselView extends FrameLayout {
         velocityTracker.addMovement(event);
 
         downVisualIndex = hitTestVisualIndex(downX, downY);
-        if (showScrollbar && getMaxScrollItems() > 0.01f && downX <= scrollbarHitWidthPx && !isContextMenuOpen()) {
+        if (showScrollbar && getMaxScrollItems() > 0.01f
+                && downX >= (getWidth() - scrollbarHitWidthPx) && !isContextMenuOpen()) {
             dragMode = DragMode.SCROLLBAR_DRAG;
             if (callback != null) {
                 callback.onUserInteracted();
@@ -1832,6 +1834,7 @@ public class RecentsCarouselView extends FrameLayout {
                     }
                     setGrabbedVisual(downVisualIndex >= 0 ? downVisualIndex : adapterToVisualPos(selectedAdapterPos), true);
                     dragMode = DragMode.SWIPE_CONTEXT;
+                    dismissScrollbarForContext();
                 } else if (isContextMenuOpen()) {
                     setGrabbedVisual(adapterToVisualPos(selectedAdapterPos), true);
                     dragMode = DragMode.SWIPE_CONTEXT;
@@ -2450,6 +2453,7 @@ public class RecentsCarouselView extends FrameLayout {
     private void animateContextMenu(boolean open) {
         if (open) {
             bindContextButtons();
+            dismissScrollbarForContext();
         }
         animateHorizontalTo(open ? -contextShiftPx : 0f);
     }
@@ -2958,6 +2962,7 @@ public class RecentsCarouselView extends FrameLayout {
             if (contextMenuLayer.getVisibility() != View.VISIBLE) {
                 bindContextButtons();
                 contextMenuLayer.setVisibility(View.VISIBLE);
+                dismissScrollbarForContext();
             }
         } else {
             if (contextMenuLayer.getVisibility() != View.GONE) {
@@ -3721,7 +3726,7 @@ public class RecentsCarouselView extends FrameLayout {
     }
 
     private void showScrollbarTemporarily(boolean keepAwake) {
-        if (!showScrollbar) {
+        if (!showScrollbar || isContextMenuOpen() || dragMode == DragMode.SWIPE_CONTEXT) {
             return;
         }
         removeCallbacks(hideScrollbarRunnable);
@@ -3764,6 +3769,37 @@ public class RecentsCarouselView extends FrameLayout {
             invalidate();
         });
         scrollbarVisibilityAnimator.start();
+    }
+
+    private void dismissScrollbarForContext() {
+        if (!showScrollbar) {
+            return;
+        }
+        removeCallbacks(hideScrollbarRunnable);
+        if (scrollbarEngaged) {
+            scrollbarEngaged = false;
+            cancelAnimator(scrollbarAnimator);
+            scrollbarAnimator = ValueAnimator.ofFloat(scrollbarEngagement, 0f);
+            scrollbarAnimator.setDuration(120L);
+            scrollbarAnimator.setInterpolator(FAST_OUT_SLOW_IN);
+            scrollbarAnimator.addUpdateListener(anim -> {
+                scrollbarEngagement = (float) anim.getAnimatedValue();
+                invalidate();
+            });
+            scrollbarAnimator.start();
+        }
+        if (scrollbarVisibility > 0.005f || scrollbarVisibilityTargetShown) {
+            scrollbarVisibilityTargetShown = false;
+            cancelAnimator(scrollbarVisibilityAnimator);
+            scrollbarVisibilityAnimator = ValueAnimator.ofFloat(scrollbarVisibility, 0f);
+            scrollbarVisibilityAnimator.setDuration(120L);
+            scrollbarVisibilityAnimator.setInterpolator(FAST_OUT_SLOW_IN);
+            scrollbarVisibilityAnimator.addUpdateListener(anim -> {
+                scrollbarVisibility = (float) anim.getAnimatedValue();
+                invalidate();
+            });
+            scrollbarVisibilityAnimator.start();
+        }
     }
 
     private void setScrollbarEngaged(boolean engaged) {
@@ -3894,10 +3930,16 @@ public class RecentsCarouselView extends FrameLayout {
             return;
         }
         float visAlpha = clamp(scrollbarVisibility, 0f, 1f);
+        if (contextMenuProgress > 0.001f) {
+            visAlpha *= (1f - clamp(contextMenuProgress * 2.5f, 0f, 1f));
+        }
         if (launchExitActive) {
             visAlpha *= (1f - clamp(launchExitProgress * 1.6f, 0f, 1f));
         } else if (animatingClearAll) {
             visAlpha *= (1f - clamp(clearAllProgress * 1.6f, 0f, 1f));
+        }
+        if (visAlpha <= 0.003f) {
+            return;
         }
         float trackTop = scrollbarPaddingVPx;
         float trackBottom = Math.max(trackTop + 1f, height - scrollbarPaddingVPx);
@@ -3913,15 +3955,15 @@ public class RecentsCarouselView extends FrameLayout {
         float thumbH = Math.max(scrollbarMinThumbPx * 0.6f, baseThumbH * (1f - overscroll));
         float thumbTop = trackTop + norm * (trackHeight - thumbH);
         float widthBar = scrollbarIdleWidthPx + (scrollbarActiveWidthPx - scrollbarIdleWidthPx) * scrollbarEngagement;
-        float left = scrollbarOffsetXPx;
-        float right = left + widthBar;
+        float right = width - scrollbarOffsetXPx;
+        float left = right - widthBar;
         float radius = widthBar * 0.5f;
 
-        scrollbarTrackPaint.setAlpha(Math.round(Color.alpha(0x28FFFFFF) * (0.55f + 0.45f * scrollbarEngagement) * visAlpha));
+        scrollbarTrackPaint.setAlpha(Math.round(Color.alpha(0x14FFFFFF) * (0.25f + 0.75f * scrollbarEngagement) * visAlpha));
         scrollbarTrackRect.set(left, trackTop, right, trackBottom);
         canvas.drawRoundRect(scrollbarTrackRect, radius, radius, scrollbarTrackPaint);
 
-        scrollbarThumbPaint.setAlpha(Math.round(255f * (0.45f + 0.50f * scrollbarEngagement) * visAlpha));
+        scrollbarThumbPaint.setAlpha(Math.round(255f * (0.22f + 0.36f * scrollbarEngagement) * visAlpha));
         scrollbarThumbRect.set(left, thumbTop, right, thumbTop + thumbH);
         canvas.drawRoundRect(scrollbarThumbRect, radius, radius, scrollbarThumbPaint);
     }
