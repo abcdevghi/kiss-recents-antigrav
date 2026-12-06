@@ -127,6 +127,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     private float launchTransitionAlpha = 1f;
     private float launchTransitionTx = 0f;
     private float openSesameFadeAlpha = 1f;
+    private boolean openSesameContainerElevated = false;
+    private final Appearance.BlurWipeState blurWipeState = new Appearance.BlurWipeState();
     private long lastRecentsPress;
     private long sessionStartUptimeMs;
     private long lastPausedUptimeMs;
@@ -204,6 +206,12 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         quickConfigBar = findViewById(R.id.quickConfigBar);
         carousel = findViewById(R.id.recentsCarousel);
         carousel.setTransparentViewport(wallpaperEnabled);
+        if (prefs.getBoolean("launch-entrance-anim", false)) {
+            blurWipeState.set(Appearance.BLUR_WIPE_SHOW, 0f);
+            if (rootLayout != null) {
+                rootLayout.setBlurWipe(Appearance.BLUR_WIPE_SHOW, 0f);
+            }
+        }
         syncWallpaperEffects(true);
         Appearance.applyRoundedCorners(prefs, searchBarView, listContainer);
         emptyListView = findViewById(android.R.id.empty);
@@ -285,17 +293,24 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
 
             @Override
             public void onOpenSesameProgress(float progress) {
-                openSesameFadeAlpha = Math.max(0f, 1f - progress * 2.2f);
-                if (searchBarView != null) {
-                    searchBarView.setAlpha(openSesameFadeAlpha);
+                float nextAlpha = Math.max(0f, 1f - progress * 2.2f);
+                if (nextAlpha != openSesameFadeAlpha) {
+                    openSesameFadeAlpha = nextAlpha;
+                    if (searchBarView != null) {
+                        searchBarView.setAlpha(openSesameFadeAlpha);
+                    }
+                    applyMaxRamTransforms();
                 }
-                applyMaxRamTransforms();
                 if (listContainer != null) {
-                    if (progress > 0f) {
-                        listContainer.setClipToOutline(false);
-                        listContainer.setTranslationZ(32f);
-                    } else {
-                        listContainer.setTranslationZ(0f);
+                    boolean wantElevated = progress > 0f;
+                    if (wantElevated != openSesameContainerElevated) {
+                        openSesameContainerElevated = wantElevated;
+                        if (wantElevated) {
+                            listContainer.setClipToOutline(false);
+                            listContainer.setTranslationZ(32f);
+                        } else {
+                            listContainer.setTranslationZ(0f);
+                        }
                     }
                 }
             }
@@ -305,6 +320,17 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                 launchTransitionAlpha = alphaFactor;
                 launchTransitionTx = translationXPx;
                 applyMaxRamTransforms();
+            }
+
+            @Override
+            public void onWallpaperBlurWipeChanged(int mode, float progress) {
+                boolean changed = blurWipeState.set(mode, progress);
+                if (rootLayout != null) {
+                    rootLayout.setBlurWipe(mode, progress);
+                }
+                if (changed && lastWallpaperEnabled && lastBlurEnabled && lastHasCachedBlur && getWindow() != null) {
+                    getWindow().getDecorView().invalidate();
+                }
             }
         });
         carousel.setAdapter(adapter);
@@ -1047,7 +1073,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     }
 
     private void goHome() {
-        boolean allowEmptyExit = maxRamText != null && maxRamText.getVisibility() == View.VISIBLE;
+        boolean allowEmptyExit = (maxRamText != null && maxRamText.getVisibility() == View.VISIBLE)
+                || (lastWallpaperEnabled && lastBlurEnabled && lastHasCachedBlur);
         if (carousel != null && carousel.startHomeExitAnimation(() -> sendHomeIntent(true), allowEmptyExit)) {
             explicitlyNavigatedAway = true;
             resetCarouselOnNextResume = true;
@@ -1158,7 +1185,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             lastBlurEnabled = blurEnabled;
             lastNativeBlur = nativeBlur;
             lastHasCachedBlur = hasCachedBlur;
-            Appearance.applyWindowWallpaper(this, prefs);
+            Appearance.applyWindowWallpaper(this, prefs, blurWipeState);
         }
 
         if (rootLayout != null) {

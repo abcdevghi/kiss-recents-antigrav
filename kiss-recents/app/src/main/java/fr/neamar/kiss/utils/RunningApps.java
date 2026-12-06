@@ -87,7 +87,7 @@ public final class RunningApps {
 
     private static Map<String, Long> fetchBridgeMemory() {
         long now = SystemClock.uptimeMillis();
-        if (cachedBridgeMemUptimeMs > 0L && (now - cachedBridgeMemUptimeMs) <= 1200L) {
+        if (cachedBridgeMemUptimeMs > 0L && (now - cachedBridgeMemUptimeMs) <= MAX_RSS_CACHE_AGE_MS) {
             return cachedBridgeMemByPackage;
         }
         Map<String, Long> mem = RecentsBridgeClient.getProcessMemoryKb();

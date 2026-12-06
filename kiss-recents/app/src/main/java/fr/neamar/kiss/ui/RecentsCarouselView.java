@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import fr.neamar.kiss.Appearance;
 import fr.neamar.kiss.R;
 import fr.neamar.kiss.adapter.RecordAdapter;
 import fr.neamar.kiss.pojo.AppPojo;
@@ -87,6 +88,9 @@ public class RecentsCarouselView extends FrameLayout {
 
         default void onLaunchTransitionChanged(float alphaFactor, float translationXPx) {
         }
+
+        default void onWallpaperBlurWipeChanged(int mode, float progress) {
+        }
     }
 
     private enum DragMode {
@@ -127,6 +131,8 @@ public class RecentsCarouselView extends FrameLayout {
     private static final Interpolator DECELERATE = new DecelerateInterpolator(1.6f);
     private static final Interpolator ENTRANCE_EASE_OUT = new PathInterpolator(0.16f, 1f, 0.3f, 1f);
     private static final Interpolator EXIT_EASE_IN = new PathInterpolator(0.35f, 0f, 0.85f, 0.65f);
+    private static final Interpolator WIPE_SHOW_EASE = new PathInterpolator(0.22f, 0.95f, 0.30f, 1f);
+    private static final Interpolator WIPE_HIDE_EASE = new PathInterpolator(0.35f, 0f, 0.70f, 0.90f);
     private static final Interpolator OVERSHOOT = new OvershootInterpolator(0.95f);
     private static final Interpolator ELASTIC_SNAP = new OvershootInterpolator(0.85f);
     private static final Interpolator ACCELERATE = new AccelerateInterpolator(1.4f);
@@ -177,6 +183,14 @@ public class RecentsCarouselView extends FrameLayout {
     private final String labelRam;
     private final String labelHistory;
     private final String labelDead;
+    private final float separatorLineInsetPx;
+    private final float separatorPillPadXPx;
+    private final float separatorPillPadYPx;
+    private final float separatorPillRadiusPx;
+    private final float separatorTextHalfHeight;
+    private final float separatorTextBaselineOffset;
+    private final String[][] separatorLabels = new String[3][3];
+    private final float[][] separatorTextWidths = new float[3][3];
 
     private View bannerView;
     private float lastBannerParallaxDy = 0f;
@@ -272,6 +286,10 @@ public class RecentsCarouselView extends FrameLayout {
     private float sesameStartWidth = 0f;
     private float sesameStartHeight = 0f;
     private float sesameTargetHeight = 0f;
+    private float lastSesameSat = -1f;
+    private float lastSesameOutlineRadius = -1f;
+    private float sesameBannerBaseElevationPx = 0f;
+    private boolean sesameUnfocusedHidden = false;
     private final ColorMatrix sesameSatMatrix = new ColorMatrix();
 
     private DragMode dragMode = DragMode.NONE;
@@ -630,6 +648,20 @@ public class RecentsCarouselView extends FrameLayout {
         labelRam = context.getString(R.string.section_label_ram);
         labelHistory = context.getString(R.string.section_label_history);
         labelDead = context.getString(R.string.section_label_dead);
+        separatorLineInsetPx = DrawableUtils.dpToPx(context, 6f);
+        separatorPillPadXPx = DrawableUtils.dpToPx(context, 9f);
+        separatorPillPadYPx = DrawableUtils.dpToPx(context, 3.5f);
+        separatorPillRadiusPx = DrawableUtils.dpToPx(context, 10f);
+        Paint.FontMetrics sepFm = separatorTextPaint.getFontMetrics();
+        separatorTextHalfHeight = (sepFm.descent - sepFm.ascent) * 0.5f;
+        separatorTextBaselineOffset = -(sepFm.ascent + sepFm.descent) * 0.5f;
+        for (int g0 = 0; g0 < 3; g0++) {
+            for (int g1 = 0; g1 < 3; g1++) {
+                String label = "\u25B2 " + getGroupLabel(g0) + "  \u00B7  " + getGroupLabel(g1) + " \u25BC";
+                separatorLabels[g0][g1] = label;
+                separatorTextWidths[g0][g1] = separatorTextPaint.measureText(label);
+            }
+        }
 
         scrollScroller = new OverScroller(context, DECELERATE);
         updateScrollFriction();
@@ -1035,12 +1067,43 @@ public class RecentsCarouselView extends FrameLayout {
         boolean wasActive = openSesameActive;
         openSesameActive = false;
         openSesameProgress = 0f;
+        lastSesameSat = -1f;
+        lastSesameOutlineRadius = -1f;
+        sesameUnfocusedHidden = false;
+        for (int i = 0; i < boundUnfocusedViews.size(); i++) {
+            View uv = boundUnfocusedViews.valueAt(i);
+            if (uv != null && uv.getVisibility() != View.VISIBLE) {
+                uv.setVisibility(View.VISIBLE);
+            }
+        }
         if (bannerView != null) {
             bannerView.setTag(R.id.banner_scrim, null);
             bannerView.setTag(R.id.banner_app_name, null);
+            bannerView.setClipToOutline(true);
+            bannerView.setElevation(sesameBannerBaseElevationPx > 0f
+                    ? sesameBannerBaseElevationPx
+                    : DrawableUtils.dpToPx(getContext(), 6f));
             bannerView.invalidateOutline();
+            AppResult.BannerViewHolder holder = AppResult.obtainBannerHolder(bannerView, true);
+            if (holder.headerView != null) {
+                holder.headerView.setVisibility(View.VISIBLE);
+                holder.headerView.setAlpha(1f);
+            }
+            if (holder.scrimView != null) {
+                holder.scrimView.setVisibility(View.VISIBLE);
+                holder.scrimView.setAlpha(1f);
+            }
+            if (holder.outlineView != null) {
+                holder.outlineView.setVisibility(selectedBannerOutline && !hasCalculatedBannerSize() ? View.VISIBLE : View.GONE);
+                holder.outlineView.setAlpha(1f);
+            }
+            if (holder.snapshotView != null) {
+                holder.snapshotView.setColorFilter(greyscaleSnapshots ? AppResult.getGreyscaleColorFilter() : null);
+            }
             if (!selectedBanner) {
                 bannerView.setVisibility(View.GONE);
+            } else if (hasCalculatedBannerSize()) {
+                bannerBoundAdapterPos = -1;
             }
         }
         if (wasActive) {
@@ -1398,12 +1461,17 @@ public class RecentsCarouselView extends FrameLayout {
             float fadeRaw = clamp(launchExitProgress / 0.90f, 0f, 1f);
             float fadeEased = FAST_OUT_SLOW_IN.getInterpolation(fadeRaw);
             callback.onLaunchTransitionChanged(1f - fadeEased, launchSlideDistancePx * slideEased);
+            float wipeEased = WIPE_HIDE_EASE.getInterpolation(clamp(launchExitProgress, 0f, 1f));
+            callback.onWallpaperBlurWipeChanged(Appearance.BLUR_WIPE_HIDE, wipeEased);
         } else if (launchEntranceAnim && (pendingLaunchEntrance || launchEntranceProgress < 1f)) {
             float p = pendingLaunchEntrance ? 0f : launchEntranceProgress;
             float eased = ENTRANCE_EASE_OUT.getInterpolation(p);
             callback.onLaunchTransitionChanged(eased, launchSlideDistancePx * (1f - eased));
+            float wipeEased = WIPE_SHOW_EASE.getInterpolation(clamp(p, 0f, 1f));
+            callback.onWallpaperBlurWipeChanged(Appearance.BLUR_WIPE_SHOW, wipeEased);
         } else {
             callback.onLaunchTransitionChanged(1f, 0f);
+            callback.onWallpaperBlurWipeChanged(Appearance.BLUR_WIPE_NONE, 1f);
         }
     }
 
@@ -2679,6 +2747,22 @@ public class RecentsCarouselView extends FrameLayout {
         float sesameFadeOut = openSesameActive ? (1f - clamp(openSesameProgress * 1.8f, 0f, 1f)) : 1f;
         float cullMargin = calculatedSizeMode ? calculatedFullBannerHeightPx : (selectedBanner ? bannerHeightPx : unfocusedHeightPx);
 
+        if (openSesameActive && sesameFadeOut <= 0f) {
+            if (!sesameUnfocusedHidden) {
+                for (int i = 0; i < boundUnfocusedViews.size(); i++) {
+                    View uv = boundUnfocusedViews.valueAt(i);
+                    if (uv != null) {
+                        uv.setAlpha(0f);
+                        uv.setVisibility(View.INVISIBLE);
+                    }
+                }
+                sesameUnfocusedHidden = true;
+            }
+            applyOpenSesameLayout(width);
+            invalidateViewport();
+            return;
+        }
+
         // Track off-screen views to detach & recycle cleanly
         for (int i = boundUnfocusedViews.size() - 1; i >= 0; i--) {
             int v = boundUnfocusedViews.keyAt(i);
@@ -2936,8 +3020,7 @@ public class RecentsCarouselView extends FrameLayout {
             layoutChildFrame(contextMenuLayer, 0, 0, width, height);
             layoutContextMenuButtons(selectedScreenCenterY);
         }
-        invalidateViewport();
-        if (showScrollbar || shouldShowSectionSeparators()) {
+        if (transparentViewport || (!openSesameActive && (showScrollbar || shouldShowSectionSeparators()))) {
             invalidate();
         }
     }
@@ -3220,6 +3303,9 @@ public class RecentsCarouselView extends FrameLayout {
                         }
                     }
                 }
+                if (view.getVisibility() != View.VISIBLE) {
+                    view.setVisibility(View.VISIBLE);
+                }
                 return view;
             }
             boundUnfocusedViews.remove(visualIdx);
@@ -3299,17 +3385,8 @@ public class RecentsCarouselView extends FrameLayout {
     }
 
     private void invalidateViewport() {
-        if (!transparentViewport) {
-            return;
-        }
-        invalidate();
-        ViewParent p = getParent();
-        if (p instanceof View) {
-            ((View) p).invalidate();
-            ViewParent gp = p.getParent();
-            if (gp instanceof View) {
-                ((View) gp).invalidate();
-            }
+        if (transparentViewport) {
+            invalidate();
         }
     }
 
@@ -3486,7 +3563,7 @@ public class RecentsCarouselView extends FrameLayout {
         if (!inFlightSnapshots.add(key)) {
             return;
         }
-        final int maxDimPx = hiRes ? 960 : 420;
+        final int maxDimPx = hiRes ? 960 : 360;
         final boolean preferLowRes = !hiRes;
         HistorySearcher.getSnapshotExecutor().execute(() -> {
             Bitmap fresh = RecentsBridgeClient.getTaskSnapshot(taskId, maxDimPx, preferLowRes);
@@ -3826,6 +3903,10 @@ public class RecentsCarouselView extends FrameLayout {
         scrollbarAnimator.start();
     }
 
+    private static int clampGroupIndex(int group) {
+        return group < 0 ? 0 : Math.min(group, 2);
+    }
+
     private String getGroupLabel(int group) {
         if (group == 0) {
             return labelRam;
@@ -3853,14 +3934,8 @@ public class RecentsCarouselView extends FrameLayout {
             int baseUnfocusedH = hasAllUnfocusedBanners() ? unfocusedBannerHeightPx : unfocusedHeightPx;
             float extraHalf = selectedBanner ? Math.max(0f, (bannerHeightPx - baseUnfocusedH) * 0.5f - grabInset) : 0f;
             float marginH = (carouselArc || selectedBanner) ? horizontalMarginPx : 0f;
-            float lineLeft = marginH + DrawableUtils.dpToPx(getContext(), 6f);
-            float lineRight = width - marginH - DrawableUtils.dpToPx(getContext(), 6f);
-            float pillPadX = DrawableUtils.dpToPx(getContext(), 9f);
-            float pillPadY = DrawableUtils.dpToPx(getContext(), 3.5f);
-            float pillRadius = DrawableUtils.dpToPx(getContext(), 10f);
-            Paint.FontMetrics fm = separatorTextPaint.getFontMetrics();
-            float textHalfHeight = (fm.descent - fm.ascent) * 0.5f;
-            float textBaselineOffset = -(fm.ascent + fm.descent) * 0.5f;
+            float lineLeft = marginH + separatorLineInsetPx;
+            float lineRight = width - marginH - separatorLineInsetPx;
 
             for (int i = 0; i < sectionBoundaryVisuals.size(); i++) {
                 int b = sectionBoundaryVisuals.get(i);
@@ -3899,9 +3974,11 @@ public class RecentsCarouselView extends FrameLayout {
                 if (animatingClearAll) {
                     distFactor *= (1f - clamp(clearAllProgress * 1.4f, 0f, 1f));
                 }
-                String text = "\u25B2 " + getGroupLabel(visualGroups[prevV]) + "  \u00B7  " + getGroupLabel(visualGroups[b]) + " \u25BC";
-                float textWidth = separatorTextPaint.measureText(text);
-                float pillHalfW = textWidth * 0.5f + pillPadX;
+                int gPrev = clampGroupIndex(visualGroups[prevV]);
+                int gCurr = clampGroupIndex(visualGroups[b]);
+                String text = separatorLabels[gPrev][gCurr];
+                float textWidth = separatorTextWidths[gPrev][gCurr];
+                float pillHalfW = textWidth * 0.5f + separatorPillPadXPx;
                 float centerX = width * 0.5f;
 
                 separatorLinePaint.setAlpha(Math.round(Color.alpha(0x3DFFFFFF) * distFactor));
@@ -3912,14 +3989,14 @@ public class RecentsCarouselView extends FrameLayout {
 
                 separatorPillRect.set(
                         centerX - pillHalfW,
-                        sepY - textHalfHeight - pillPadY,
+                        sepY - separatorTextHalfHeight - separatorPillPadYPx,
                         centerX + pillHalfW,
-                        sepY + textHalfHeight + pillPadY);
+                        sepY + separatorTextHalfHeight + separatorPillPadYPx);
                 separatorPillPaint.setAlpha(Math.round(Color.alpha(0x9A181B22) * distFactor));
-                canvas.drawRoundRect(separatorPillRect, pillRadius, pillRadius, separatorPillPaint);
+                canvas.drawRoundRect(separatorPillRect, separatorPillRadiusPx, separatorPillRadiusPx, separatorPillPaint);
 
                 separatorTextPaint.setAlpha(Math.round(Color.alpha(0xCCFFFFFF) * distFactor));
-                canvas.drawText(text, centerX - textWidth * 0.5f, sepY + textBaselineOffset, separatorTextPaint);
+                canvas.drawText(text, centerX - textWidth * 0.5f, sepY + separatorTextBaselineOffset, separatorTextPaint);
             }
         }
 
@@ -4017,7 +4094,16 @@ public class RecentsCarouselView extends FrameLayout {
             selectedPojoId = result.getPojoId();
             bannerBoundAdapterPos = -1;
         }
+        if (tappedView != null && tappedView != bannerView && getHeight() > 0) {
+            lastBannerParallaxDy = tappedView.getTop() + tappedView.getTranslationY()
+                    + tappedView.getHeight() * 0.5f - getHeight() * 0.52f;
+            lastBannerParallaxTx = tappedView.getTranslationX();
+        }
         thumbnailsSuppressed = false;
+        lastSesameSat = -1f;
+        lastSesameOutlineRadius = -1f;
+        sesameUnfocusedHidden = false;
+        sesameBannerBaseElevationPx = DrawableUtils.dpToPx(getContext(), 6f);
         View bv = obtainAndBindBanner(tappedAdapterPos);
         bv.setVisibility(View.VISIBLE);
         bv.bringToFront();
@@ -4028,6 +4114,7 @@ public class RecentsCarouselView extends FrameLayout {
         if (callback != null) {
             callback.onOpenSesameProgress(0f);
         }
+        applyOpenSesameLayout(getWidth());
 
         openSesameAnimator = ValueAnimator.ofFloat(0f, 1f);
         openSesameAnimator.setDuration(190L);
@@ -4076,29 +4163,75 @@ public class RecentsCarouselView extends FrameLayout {
         bannerView.setRotation(0f);
         bannerView.setAlpha(1f);
 
+        float elevFade = 1f - clamp(p * 2.5f, 0f, 1f);
+        bannerView.setElevation(elevFade <= 0f ? 0f : sesameBannerBaseElevationPx * elevFade);
+
         float baseCorner = hasCalculatedBannerSize() ? unfocusedBannerCornerRadiusPx : bannerCornerRadiusPx;
         float curRadius = baseCorner * (1f - p);
-        bannerView.setTag(R.id.banner_app_name, Float.valueOf(curRadius));
-        bannerView.invalidateOutline();
+        if (curRadius <= 0.25f) {
+            if (lastSesameOutlineRadius != 0f) {
+                lastSesameOutlineRadius = 0f;
+                bannerView.setTag(R.id.banner_app_name, Float.valueOf(0f));
+                bannerView.invalidateOutline();
+                bannerView.setClipToOutline(false);
+            }
+        } else if (lastSesameOutlineRadius < 0f || Math.abs(curRadius - lastSesameOutlineRadius) >= 0.35f) {
+            lastSesameOutlineRadius = curRadius;
+            bannerView.setClipToOutline(true);
+            bannerView.setTag(R.id.banner_app_name, Float.valueOf(curRadius));
+            bannerView.invalidateOutline();
+        }
 
         float uiFade = 1f - clamp(p * 2.1f, 0f, 1f);
         AppResult.BannerViewHolder holder = AppResult.obtainBannerHolder(bannerView, true);
-        if (holder.outlineView != null) {
-            holder.outlineView.setAlpha(uiFade);
+        if (uiFade <= 0f) {
+            if (holder.outlineView != null && holder.outlineView.getVisibility() != View.GONE) {
+                holder.outlineView.setAlpha(0f);
+                holder.outlineView.setVisibility(View.GONE);
+            }
+            if (holder.scrimView != null && holder.scrimView.getVisibility() != View.GONE) {
+                holder.scrimView.setAlpha(0f);
+                holder.scrimView.setVisibility(View.GONE);
+            }
+            if (holder.headerView != null && holder.headerView.getVisibility() != View.GONE) {
+                holder.headerView.setAlpha(0f);
+                holder.headerView.setVisibility(View.GONE);
+            }
+        } else {
+            if (holder.outlineView != null) {
+                holder.outlineView.setAlpha(uiFade);
+            }
+            if (holder.scrimView != null) {
+                holder.scrimView.setAlpha(uiFade);
+            }
+            if (holder.headerView != null) {
+                holder.headerView.setAlpha(uiFade);
+            } else {
+                if (holder.headerIconView != null && holder.headerIconView.getVisibility() == View.VISIBLE) {
+                    holder.headerIconView.setAlpha(uiFade);
+                }
+                holder.appNameView.setAlpha(uiFade);
+                holder.metaView.setAlpha(uiFade);
+            }
         }
-        if (holder.scrimView != null) {
-            holder.scrimView.setAlpha(uiFade);
-        }
-        if (holder.headerIconView != null && holder.headerIconView.getVisibility() == View.VISIBLE) {
-            holder.headerIconView.setAlpha(uiFade);
-        }
-        holder.appNameView.setAlpha(uiFade);
-        holder.metaView.setAlpha(uiFade);
 
         if (holder.snapshotView != null && greyscaleSnapshots && holder.snapshotView.getVisibility() == View.VISIBLE) {
             float sat = clamp((p - 0.1f) * 1.4f, 0f, 1f);
-            sesameSatMatrix.setSaturation(sat);
-            holder.snapshotView.setColorFilter(new ColorMatrixColorFilter(sesameSatMatrix));
+            if (sat <= 0.001f) {
+                if (lastSesameSat != 0f) {
+                    lastSesameSat = 0f;
+                    holder.snapshotView.setColorFilter(AppResult.getGreyscaleColorFilter());
+                }
+            } else if (sat >= 0.999f) {
+                if (lastSesameSat < 1f) {
+                    lastSesameSat = 1f;
+                    holder.snapshotView.setColorFilter(null);
+                }
+            } else if (Math.abs(sat - lastSesameSat) >= 0.02f) {
+                lastSesameSat = sat;
+                sesameSatMatrix.setSaturation(sat);
+                holder.snapshotView.setColorFilter(new ColorMatrixColorFilter(sesameSatMatrix));
+            }
         }
         applyBannerThumbnailParallax(lastBannerParallaxDy * (1f - p), lastBannerParallaxTx * (1f - p));
     }

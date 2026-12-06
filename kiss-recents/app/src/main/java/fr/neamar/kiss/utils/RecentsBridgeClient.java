@@ -4,7 +4,6 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Rect;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
@@ -337,16 +336,22 @@ public final class RecentsBridgeClient {
                 return null;
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inPreferredConfig = (maxDimPx <= 0 || maxDimPx >= 1080)
+                    ? Bitmap.Config.RGB_565
+                    : Bitmap.Config.ARGB_8888;
             Bitmap decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
-            if (decoded != null && !preferLowRes && Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-                    && Math.max(decoded.getWidth(), decoded.getHeight()) < 900) {
-                Bitmap softened = DualKawaseBlur.blur(decoded, 1, 0.85f);
-                if (softened != null) {
-                    if (softened != decoded && !decoded.isRecycled()) {
-                        decoded.recycle();
+            if (decoded != null) {
+                int maxDim = Math.max(decoded.getWidth(), decoded.getHeight());
+                if (maxDim < 1080) {
+                    int workDim = maxDim < 720 ? 360 : 720;
+                    float offsetScale = maxDim < 720 ? 0.9f : 0.85f;
+                    Bitmap softened = DualKawaseBlur.blur(decoded, 1, offsetScale, workDim);
+                    if (softened != null) {
+                        if (softened != decoded && !decoded.isRecycled()) {
+                            decoded.recycle();
+                        }
+                        return softened;
                     }
-                    return softened;
                 }
             }
             return decoded;

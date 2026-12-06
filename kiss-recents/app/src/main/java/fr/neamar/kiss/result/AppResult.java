@@ -14,8 +14,6 @@ import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Outline;
 import android.graphics.Rect;
-import android.graphics.RenderEffect;
-import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -84,10 +82,16 @@ public class AppResult extends ResultWithTags<AppPojo> {
     ));
     private volatile Drawable icon = null;
 
+    public static ColorFilter getGreyscaleColorFilter() {
+        return GREYSCALE_COLOR_FILTER;
+    }
+
     public static final class BannerViewHolder {
         public final ImageView snapshotView;
         public final ImageView fallbackIconView;
         public final View scrimView;
+        @Nullable
+        public final View headerView;
         @Nullable
         public final ImageView headerIconView;
         public final TextView appNameView;
@@ -109,6 +113,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
             snapshotView = root.findViewById(R.id.banner_snapshot);
             fallbackIconView = root.findViewById(R.id.banner_fallback_icon);
             scrimView = root.findViewById(R.id.banner_scrim);
+            headerView = root.findViewById(R.id.banner_header);
             headerIconView = root.findViewById(isFocusedBanner ? R.id.banner_icon : R.id.unfocused_banner_icon);
             appNameView = root.findViewById(R.id.banner_app_name);
             metaView = root.findViewById(R.id.banner_app_meta);
@@ -277,15 +282,20 @@ public class AppResult extends ResultWithTags<AppPojo> {
                 }
             });
             bannerView.setClipToOutline(true);
-            bannerView.setElevation(DrawableUtils.dpToPx(context, 6f));
             bannerView.setTag(R.id.banner_outline, Boolean.TRUE);
         }
+        bannerView.setClipToOutline(true);
+        bannerView.setElevation(DrawableUtils.dpToPx(context, 6f));
         BannerViewHolder holder = obtainBannerHolder(bannerView, true);
         bannerView.setTag(BANNER_TAG_KEY, pojo.id);
         bannerView.setTag(R.id.banner_scrim, null);
         bannerView.setTag(R.id.banner_app_name, null);
         bannerView.invalidateOutline();
 
+        if (holder.headerView != null) {
+            holder.headerView.setVisibility(View.VISIBLE);
+            holder.headerView.setAlpha(1f);
+        }
         holder.appNameView.setText(pojo.getName());
         holder.appNameView.setAlpha(1f);
 
@@ -293,6 +303,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
         holder.metaView.setAlpha(1f);
 
         if (holder.scrimView != null) {
+            holder.scrimView.setVisibility(View.VISIBLE);
             holder.scrimView.setAlpha(1f);
         }
 
@@ -321,24 +332,11 @@ public class AppResult extends ResultWithTags<AppPojo> {
                 snapshotView.setImageBitmap(snapshot);
             }
             snapshotView.setColorFilter(greyscale ? GREYSCALE_COLOR_FILTER : null);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                int maxDim = Math.max(snapshot.getWidth(), snapshot.getHeight());
-                if (maxDim < 1080) {
-                    float blurDp = maxDim < 720 ? 3.2f : 2.0f;
-                    float blurPx = Math.max(2f, blurDp * context.getResources().getDisplayMetrics().density);
-                    snapshotView.setRenderEffect(RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP));
-                } else {
-                    snapshotView.setRenderEffect(null);
-                }
-            }
             snapshotView.setVisibility(View.VISIBLE);
             fallbackIconView.setVisibility(View.GONE);
         } else {
             snapshotView.setImageDrawable(null);
             snapshotView.setColorFilter(null);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                snapshotView.setRenderEffect(null);
-            }
             snapshotView.setVisibility(View.GONE);
             if (skipHeavyVisuals) {
                 fallbackIconView.setImageDrawable(null);

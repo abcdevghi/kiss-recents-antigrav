@@ -23,6 +23,7 @@ import android.os.Debug;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.os.RemoteException;
 
 import java.io.ByteArrayOutputStream;
@@ -532,7 +533,10 @@ final class RecentsBridgeService extends Binder {
                     int colon = info.processName.indexOf(':');
                     pkg = colon < 0 ? info.processName : info.processName.substring(0, colon);
                 }
-                if (pkg == null || pkg.isEmpty()) {
+                if (pkg == null || pkg.indexOf('.') < 0) {
+                    continue;
+                }
+                if (info.uid > 0 && info.uid < Process.FIRST_APPLICATION_UID && !"com.android.settings".equals(pkg)) {
                     continue;
                 }
                 pids[count] = info.pid;

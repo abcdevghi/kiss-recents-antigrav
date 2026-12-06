@@ -17,6 +17,11 @@ public final class DualKawaseBlur {
 
     @Nullable
     public static Bitmap blur(@Nullable Bitmap source, int passes, float offsetScale) {
+        return blur(source, passes, offsetScale, 360);
+    }
+
+    @Nullable
+    public static Bitmap blur(@Nullable Bitmap source, int passes, float offsetScale, int maxWorkingDim) {
         if (source == null || source.isRecycled() || passes <= 0) {
             return null;
         }
@@ -27,29 +32,38 @@ public final class DualKawaseBlur {
             return null;
         }
 
-        // Start from a compact working copy (~360px max) for fast < 4ms CPU pyramid filtering
-        float initialScale = Math.min(1f, 360f / Math.max(srcW, srcH));
-        int w0 = Math.max(16, Math.round(srcW * initialScale));
-        int h0 = Math.max(16, Math.round(srcH * initialScale));
-
-        Bitmap work = Bitmap.createScaledBitmap(source, w0, h0, true);
-        if (work.getConfig() != Bitmap.Config.ARGB_8888) {
-            Bitmap converted = work.copy(Bitmap.Config.ARGB_8888, true);
+        float targetWorkDim = maxWorkingDim > 0 ? (float) maxWorkingDim : 360f;
+        float initialScale = Math.min(1f, targetWorkDim / Math.max(srcW, srcH));
+        int w0;
+        int h0;
+        int[] curPixels;
+        if (initialScale >= 0.999f && source.getConfig() == Bitmap.Config.ARGB_8888) {
+            w0 = srcW;
+            h0 = srcH;
+            curPixels = new int[w0 * h0];
+            source.getPixels(curPixels, 0, w0, 0, 0, w0, h0);
+        } else {
+            w0 = Math.max(16, Math.round(srcW * initialScale));
+            h0 = Math.max(16, Math.round(srcH * initialScale));
+            Bitmap work = Bitmap.createScaledBitmap(source, w0, h0, true);
+            if (work.getConfig() != Bitmap.Config.ARGB_8888) {
+                Bitmap converted = work.copy(Bitmap.Config.ARGB_8888, true);
+                if (work != source) {
+                    work.recycle();
+                }
+                if (converted == null) {
+                    return null;
+                }
+                work = converted;
+            }
+            curPixels = new int[w0 * h0];
+            work.getPixels(curPixels, 0, w0, 0, 0, w0, h0);
             if (work != source) {
                 work.recycle();
             }
-            if (converted == null) {
-                return null;
-            }
-            work = converted;
         }
 
         int clampedPasses = Math.max(1, Math.min(4, passes));
-        int[] curPixels = new int[w0 * h0];
-        work.getPixels(curPixels, 0, w0, 0, 0, w0, h0);
-        if (work != source) {
-            work.recycle();
-        }
 
         int curW = w0;
         int curH = h0;

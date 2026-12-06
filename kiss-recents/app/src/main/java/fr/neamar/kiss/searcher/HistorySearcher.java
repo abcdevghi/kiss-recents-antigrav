@@ -375,7 +375,8 @@ public class HistorySearcher extends Searcher {
                 boolean clearDead = prefs.getBoolean("clear-dead-thumbnails", false);
                 boolean moreBanners = prefs.getBoolean("more-banners", false);
                 boolean moreBannersAll = moreBanners && prefs.getBoolean("more-banners-all", false);
-                int hiResLimit = Math.min(2, result.tasks.size());
+                boolean calculatedBannerSize = moreBannersAll && prefs.getBoolean("calculated-banner-size", false);
+                int hiResLimit = calculatedBannerSize ? 0 : Math.min(2, result.tasks.size());
                 for (int i = 0; i < hiResLimit; i++) {
                     final AppPojo taskPojo = result.tasks.get(i);
                     final int taskId = taskPojo.taskId;
@@ -391,14 +392,14 @@ public class HistorySearcher extends Searcher {
                     }
                 }
                 if (moreBanners) {
-                    int thumbLimit = Math.min(moreBannersAll ? 12 : 4, result.tasks.size());
-                    for (int i = 0; i < thumbLimit; i++) {
+                    int thumbLimit = Math.min(moreBannersAll ? 8 : 4, result.tasks.size());
+                    for (int i = hiResLimit; i < thumbLimit; i++) {
                         final AppPojo taskPojo = result.tasks.get(i);
                         final int taskId = taskPojo.taskId;
                         if (taskId > 0 && !(clearDead && taskPojo.rssKb <= 0L) && TaskSnapshotCache.getThumb(taskId) == null) {
                             SNAPSHOT_EXECUTOR.execute(() -> {
                                 if (TaskSnapshotCache.getThumb(taskId) == null) {
-                                    Bitmap bmp = RecentsBridgeClient.getTaskSnapshot(taskId, 420, true);
+                                    Bitmap bmp = RecentsBridgeClient.getTaskSnapshot(taskId, 360, true);
                                     if (bmp != null) {
                                         TaskSnapshotCache.putThumb(taskId, bmp);
                                     }
