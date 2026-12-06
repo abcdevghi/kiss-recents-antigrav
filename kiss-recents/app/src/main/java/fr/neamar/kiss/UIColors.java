@@ -201,18 +201,24 @@ public class UIColors {
         }
     }
 
+    @SuppressWarnings("deprecation")
     public static void updateThemePrimaryColor(Activity activity) {
         Window window = activity.getWindow();
         if (window == null) {
             return;
         }
-        window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
 
-        @ColorInt
-        int notificationBarColorOverride = getNotificationBarColor(activity);
-        if (notificationBarColorOverride != COLOR_DEFAULT) {
-            window.setStatusBarColor(notificationBarColorOverride);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @ColorInt
+            int notificationBarColorOverride = getNotificationBarColor(activity);
+            if (notificationBarColorOverride != COLOR_DEFAULT) {
+                window.setStatusBarColor(notificationBarColorOverride);
+            }
+            window.setNavigationBarColor(Color.TRANSPARENT);
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

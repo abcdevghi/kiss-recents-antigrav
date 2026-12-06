@@ -336,25 +336,8 @@ public final class RecentsBridgeClient {
                 return null;
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = (maxDimPx <= 0 || maxDimPx >= 1080)
-                    ? Bitmap.Config.RGB_565
-                    : Bitmap.Config.ARGB_8888;
-            Bitmap decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
-            if (decoded != null) {
-                int maxDim = Math.max(decoded.getWidth(), decoded.getHeight());
-                if (maxDim < 1080) {
-                    int workDim = maxDim < 720 ? 360 : 720;
-                    float offsetScale = maxDim < 720 ? 0.9f : 0.85f;
-                    Bitmap softened = DualKawaseBlur.blur(decoded, 1, offsetScale, workDim);
-                    if (softened != null) {
-                        if (softened != decoded && !decoded.isRecycled()) {
-                            decoded.recycle();
-                        }
-                        return softened;
-                    }
-                }
-            }
-            return decoded;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
         } catch (RemoteException e) {
             bridgeBinder = null;
             return null;

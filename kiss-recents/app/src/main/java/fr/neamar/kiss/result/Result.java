@@ -424,12 +424,7 @@ public abstract class Result<T extends Pojo> {
         setAsyncDrawable(view, resId, false, this::isDrawableCached, this::getDrawable, this::setDrawableCache);
     }
 
-    protected void setAsyncDrawable(@NonNull ImageView imageView,
-                                    @DrawableRes int defaultResId,
-                                    boolean invalidateDrawable,
-                                    @NonNull Supplier<Boolean> isCachedSupplier,
-                                    @NonNull Function<Context, Drawable> drawableGetter,
-                                    @NonNull Consumer<Drawable> cachedDrawableSetter) {
+    protected void cancelAsyncDrawable(@NonNull ImageView imageView) {
         Utilities.AsyncRun<Drawable> taskToCancel = getTask(imageView);
         if (taskToCancel != null) {
             if (!taskToCancel.isCancelled()) {
@@ -437,6 +432,15 @@ public abstract class Result<T extends Pojo> {
             }
             imageView.setTag(TAG_RUNNING_TASK, null);
         }
+    }
+
+    protected void setAsyncDrawable(@NonNull ImageView imageView,
+                                    @DrawableRes int defaultResId,
+                                    boolean invalidateDrawable,
+                                    @NonNull Supplier<Boolean> isCachedSupplier,
+                                    @NonNull Function<Context, Drawable> drawableGetter,
+                                    @NonNull Consumer<Drawable> cachedDrawableSetter) {
+        cancelAsyncDrawable(imageView);
 
         if (isCachedSupplier.get()) {
             imageView.setImageDrawable(drawableGetter.apply(imageView.getContext()));

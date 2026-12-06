@@ -1,6 +1,10 @@
 package fr.neamar.kiss.utils;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+
+import androidx.annotation.NonNull;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -29,6 +33,7 @@ public final class RunningApps {
     private static volatile Map<String, Long> cachedBridgeMemByPackage = Collections.emptyMap();
     private static volatile long cachedBridgeMemUptimeMs = 0L;
     private static final AtomicBoolean RSS_REFRESH_IN_FLIGHT = new AtomicBoolean(false);
+    private static final AtomicBoolean BRIDGE_REFRESH_IN_FLIGHT = new AtomicBoolean(false);
 
     private RunningApps() {
     }
@@ -83,6 +88,54 @@ public final class RunningApps {
             cachedRssUptimeMs = SystemClock.uptimeMillis();
         }
         return parsed;
+    }
+
+    /**
+     * Returns recent tasks immediately using cached memory stats (never blocks on Binder PSS scans)
+     * so app labels can render on the first frame; caller can refresh stale memory asynchronously.
+     */
+    public static Snapshot fetchTasksFirst(RootHandler rootHandler) {
+        List<RecentTasks.Task> bridgeTasks = RecentsBridgeClient.getRecentTasks(64, 0);
+        if (bridgeTasks != null) {
+            Map<String, Long> rssKbByPackage = cachedRssKbByPackage.isEmpty()
+                    ? cachedBridgeMemByPackage
+                    : cachedRssKbByPackage;
+            if (rootHandler.isRootActivated()) {
+                refreshRssAsyncIfStale(rootHandler);
+            }
+            return new Snapshot(bridgeTasks, rssKbByPackage);
+        }
+        return fetch(rootHandler);
+    }
+
+    public static boolean isBridgeMemoryStale() {
+        return cachedBridgeMemUptimeMs <= 0L
+                || (SystemClock.uptimeMillis() - cachedBridgeMemUptimeMs) > MAX_RSS_CACHE_AGE_MS;
+    }
+
+    public static void refreshBridgeMemoryAsync(@NonNull final Runnable onUpdatedOnMainThread) {
+        if (!isBridgeMemoryStale() || !RecentsBridgeClient.isAvailable()) {
+            return;
+        }
+        if (!BRIDGE_REFRESH_IN_FLIGHT.compareAndSet(false, true)) {
+            return;
+        }
+        final Handler mainHandler = new Handler(Looper.getMainLooper());
+        Utilities.getDefaultExecutor().execute(() -> {
+            try {
+                Map<String, Long> mem = RecentsBridgeClient.getProcessMemoryKb();
+                if (mem != null) {
+                    boolean changed = !mem.equals(cachedBridgeMemByPackage);
+                    cachedBridgeMemByPackage = mem;
+                    cachedBridgeMemUptimeMs = SystemClock.uptimeMillis();
+                    if (changed) {
+                        mainHandler.post(onUpdatedOnMainThread);
+                    }
+                }
+            } finally {
+                BRIDGE_REFRESH_IN_FLIGHT.set(false);
+            }
+        });
     }
 
     private static Map<String, Long> fetchBridgeMemory() {

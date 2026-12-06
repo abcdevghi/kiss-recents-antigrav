@@ -870,12 +870,12 @@ final class RecentsBridgeService extends Binder {
                         true);
                 outBitmap = scaledBitmap;
             }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream(preferLowRes ? 24 * 1024 : 48 * 1024);
-            int jpegQuality = preferLowRes ? 76 : 84;
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(preferLowRes ? 32 * 1024 : 64 * 1024);
+            int jpegQuality = preferLowRes ? 80 : 88;
             outBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos);
             if (baos.size() > MAX_SNAPSHOT_BINDER_BYTES) {
                 baos.reset();
-                outBitmap.compress(Bitmap.CompressFormat.JPEG, 70, baos);
+                outBitmap.compress(Bitmap.CompressFormat.JPEG, 72, baos);
             }
             return baos.toByteArray();
         } catch (Throwable t) {

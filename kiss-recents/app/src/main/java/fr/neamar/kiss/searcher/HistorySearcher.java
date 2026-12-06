@@ -5,7 +5,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.Bitmap;
 import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
@@ -37,7 +36,6 @@ import fr.neamar.kiss.utils.PackageManagerUtils;
 import fr.neamar.kiss.utils.RecentTasks;
 import fr.neamar.kiss.utils.RecentsBridgeClient;
 import fr.neamar.kiss.utils.RunningApps;
-import fr.neamar.kiss.utils.TaskSnapshotCache;
 import fr.neamar.kiss.utils.UserHandle;
 
 /**
@@ -196,7 +194,7 @@ public class HistorySearcher extends Searcher {
                 return result;
             }
 
-            RunningApps.Snapshot snapshot = RunningApps.fetch(rootHandler);
+            RunningApps.Snapshot snapshot = RunningApps.fetchTasksFirst(rootHandler);
             if (snapshot.isEmpty()) {
                 return result;
             }
@@ -369,46 +367,6 @@ public class HistorySearcher extends Searcher {
 
             lastTasks = Collections.unmodifiableList(new ArrayList<>(result.tasks));
             lastFetchUptimeMs = SystemClock.uptimeMillis();
-
-            boolean selectedBanner = prefs.getBoolean("selected-banner", false);
-            if (bridgeAvailable && selectedBanner && !result.tasks.isEmpty()) {
-                boolean clearDead = prefs.getBoolean("clear-dead-thumbnails", false);
-                boolean moreBanners = prefs.getBoolean("more-banners", false);
-                boolean moreBannersAll = moreBanners && prefs.getBoolean("more-banners-all", false);
-                boolean calculatedBannerSize = moreBannersAll && prefs.getBoolean("calculated-banner-size", false);
-                int hiResLimit = calculatedBannerSize ? 0 : Math.min(2, result.tasks.size());
-                for (int i = 0; i < hiResLimit; i++) {
-                    final AppPojo taskPojo = result.tasks.get(i);
-                    final int taskId = taskPojo.taskId;
-                    if (taskId > 0 && !(clearDead && taskPojo.rssKb <= 0L) && TaskSnapshotCache.get(taskId) == null) {
-                        SNAPSHOT_EXECUTOR.execute(() -> {
-                            if (TaskSnapshotCache.get(taskId) == null) {
-                                Bitmap bmp = RecentsBridgeClient.getTaskSnapshot(taskId, 960, false);
-                                if (bmp != null) {
-                                    TaskSnapshotCache.put(taskId, bmp);
-                                }
-                            }
-                        });
-                    }
-                }
-                if (moreBanners) {
-                    int thumbLimit = Math.min(moreBannersAll ? 8 : 4, result.tasks.size());
-                    for (int i = hiResLimit; i < thumbLimit; i++) {
-                        final AppPojo taskPojo = result.tasks.get(i);
-                        final int taskId = taskPojo.taskId;
-                        if (taskId > 0 && !(clearDead && taskPojo.rssKb <= 0L) && TaskSnapshotCache.getThumb(taskId) == null) {
-                            SNAPSHOT_EXECUTOR.execute(() -> {
-                                if (TaskSnapshotCache.getThumb(taskId) == null) {
-                                    Bitmap bmp = RecentsBridgeClient.getTaskSnapshot(taskId, 360, true);
-                                    if (bmp != null) {
-                                        TaskSnapshotCache.putThumb(taskId, bmp);
-                                    }
-                                }
-                            });
-                        }
-                    }
-                }
-            }
             return result;
         }
     }

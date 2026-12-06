@@ -143,6 +143,12 @@ public class AppResult extends ResultWithTags<AppPojo> {
     @NonNull
     @Override
     public View display(final Context context, View view, @NonNull ViewGroup parent, FuzzyScore fuzzyScore) {
+        return display(context, view, parent, fuzzyScore, false);
+    }
+
+    @NonNull
+    public View display(final Context context, View view, @NonNull ViewGroup parent, FuzzyScore fuzzyScore,
+                        boolean skipHeavyVisuals) {
         if (view == null) {
             view = inflateFromId(context, R.layout.item_app, parent);
         }
@@ -166,9 +172,18 @@ public class AppResult extends ResultWithTags<AppPojo> {
 
         final ImageView appIcon = view.findViewById(R.id.item_app_icon);
         if (!isHideIcons(context)) {
-            this.setAsyncDrawable(appIcon);
+            if (!skipHeavyVisuals || isDrawableCached()) {
+                this.setAsyncDrawable(appIcon);
+                view.setTag(R.id.item_app_icon, null);
+            } else {
+                this.cancelAsyncDrawable(appIcon);
+                appIcon.setImageDrawable(null);
+                view.setTag(R.id.item_app_icon, Boolean.TRUE);
+            }
         } else {
+            this.cancelAsyncDrawable(appIcon);
             appIcon.setImageDrawable(null);
+            view.setTag(R.id.item_app_icon, null);
         }
 
         displayNotificationDot(context, view, false);
@@ -311,8 +326,14 @@ public class AppResult extends ResultWithTags<AppPojo> {
             holder.headerIconView.setAlpha(1f);
             if (showIcon && !isHideIcons(context)) {
                 holder.headerIconView.setVisibility(View.VISIBLE);
-                setAsyncDrawable(holder.headerIconView);
+                if (!skipHeavyVisuals || isDrawableCached()) {
+                    setAsyncDrawable(holder.headerIconView);
+                } else {
+                    cancelAsyncDrawable(holder.headerIconView);
+                    holder.headerIconView.setImageDrawable(null);
+                }
             } else {
+                cancelAsyncDrawable(holder.headerIconView);
                 holder.headerIconView.setImageDrawable(null);
                 holder.headerIconView.setVisibility(View.GONE);
             }
@@ -333,12 +354,14 @@ public class AppResult extends ResultWithTags<AppPojo> {
             }
             snapshotView.setColorFilter(greyscale ? GREYSCALE_COLOR_FILTER : null);
             snapshotView.setVisibility(View.VISIBLE);
+            cancelAsyncDrawable(fallbackIconView);
             fallbackIconView.setVisibility(View.GONE);
         } else {
             snapshotView.setImageDrawable(null);
             snapshotView.setColorFilter(null);
             snapshotView.setVisibility(View.GONE);
             if (skipHeavyVisuals) {
+                cancelAsyncDrawable(fallbackIconView);
                 fallbackIconView.setImageDrawable(null);
                 fallbackIconView.setVisibility(View.GONE);
             } else {
@@ -346,6 +369,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
                 if (!isHideIcons(context)) {
                     setAsyncDrawable(fallbackIconView);
                 } else {
+                    cancelAsyncDrawable(fallbackIconView);
                     fallbackIconView.setImageDrawable(null);
                 }
             }
@@ -425,8 +449,14 @@ public class AppResult extends ResultWithTags<AppPojo> {
         if (holder.headerIconView != null) {
             if (!isHideIcons(context)) {
                 holder.headerIconView.setVisibility(View.VISIBLE);
-                setAsyncDrawable(holder.headerIconView);
+                if (!skipHeavyVisuals || isDrawableCached()) {
+                    setAsyncDrawable(holder.headerIconView);
+                } else {
+                    cancelAsyncDrawable(holder.headerIconView);
+                    holder.headerIconView.setImageDrawable(null);
+                }
             } else {
+                cancelAsyncDrawable(holder.headerIconView);
                 holder.headerIconView.setImageDrawable(null);
                 holder.headerIconView.setVisibility(View.GONE);
             }
@@ -441,6 +471,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
             }
             snapshotView.setColorFilter(greyscale ? GREYSCALE_COLOR_FILTER : null);
             snapshotView.setVisibility(View.VISIBLE);
+            cancelAsyncDrawable(fallbackIconView);
             fallbackIconView.setVisibility(View.GONE);
         } else {
             snapshotView.setImageDrawable(null);
@@ -451,6 +482,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
                 fallbackIconView.setVisibility(View.VISIBLE);
                 setAsyncDrawable(fallbackIconView);
             } else {
+                cancelAsyncDrawable(fallbackIconView);
                 fallbackIconView.setImageDrawable(null);
                 fallbackIconView.setVisibility(View.GONE);
             }

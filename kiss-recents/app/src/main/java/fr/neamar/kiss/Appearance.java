@@ -9,19 +9,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
-import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.ComposeShader;
-import android.graphics.LinearGradient;
-import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
-import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
-import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
@@ -67,41 +61,17 @@ public final class Appearance {
     }
 
     /**
-     * Renders the cached blurred wallpaper (and optional dim overlay) with a smooth PowerPoint-style
-     * right-to-left gradient wipe for reveal/hide transitions, aligned in window coordinates.
+     * Renders the cached blurred wallpaper (and optional dim overlay) with a simple opacity fade
+     * for reveal/hide transitions, aligned in window coordinates.
      */
     public static final class BlurWipeRenderer {
         private static final int DARK_OVERLAY_COLOR = 0x4D000000;
-        private static final float[] WIPE_POSITIONS = {0f, 0.16f, 0.33f, 0.50f, 0.67f, 0.84f, 1f};
-        private static final int[] WIPE_MASK_COLORS = {
-                0x00000000, 0x11FFFFFF, 0x41FFFFFF, 0x80FFFFFF, 0xBEFFFFFF, 0xEEFFFFFF, 0xFFFFFFFF
-        };
-        private static final int[] WIPE_DIM_COLORS = {
-                0x00000000, 0x05000000, 0x13000000, 0x26000000, 0x3A000000, 0x48000000, 0x4D000000
-        };
+        private static final int DARK_OVERLAY_ALPHA = Color.alpha(DARK_OVERLAY_COLOR);
+        private static final int DARK_OVERLAY_RGB = DARK_OVERLAY_COLOR & 0x00FFFFFF;
 
         private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-        private final Paint shaderPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
-        private final Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint dimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final LinearGradient maskGradient = new LinearGradient(
-                0f, 0f, 1f, 0f, WIPE_MASK_COLORS, WIPE_POSITIONS, Shader.TileMode.CLAMP);
-        private final LinearGradient dimGradient = new LinearGradient(
-                0f, 0f, 1f, 0f, WIPE_DIM_COLORS, WIPE_POSITIONS, Shader.TileMode.CLAMP);
-        private final Matrix bitmapMatrix = new Matrix();
-        private final Matrix gradMatrix = new Matrix();
         private final Rect srcRect = new Rect();
         private final Rect dstRect = new Rect();
-        @Nullable
-        private Bitmap lastBitmap;
-        @Nullable
-        private BitmapShader bitmapShader;
-
-        public BlurWipeRenderer() {
-            maskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-            maskPaint.setShader(maskGradient);
-            dimPaint.setShader(dimGradient);
-        }
 
         public void draw(@NonNull Canvas canvas, @Nullable Bitmap blurred, boolean dimOverlay,
                          int wipeMode, float wipeProgress,
@@ -115,11 +85,26 @@ public final class Appearance {
             int targetH = windowHeight > 0 ? windowHeight : canvasH;
             boolean hasBlurBitmap = blurred != null && !blurred.isRecycled();
 
-            boolean fullyVisible = wipeMode == BLUR_WIPE_NONE
-                    || (wipeMode == BLUR_WIPE_SHOW && wipeProgress >= 0.999f)
-                    || (wipeMode == BLUR_WIPE_HIDE && wipeProgress <= 0.001f);
-            if (fullyVisible) {
+            float clamped = Math.max(0f, Math.min(1f, wipeProgress));
+            float alphaFactor;
+            if (wipeMode == BLUR_WIPE_SHOW) {
+                alphaFactor = clamped;
+            } else if (wipeMode == BLUR_WIPE_HIDE) {
+                alphaFactor = 1f - clamped;
+            } else {
+                alphaFactor = 1f;
+            }
+
+            if (alphaFactor <= 0.001f) {
+                if (!hasBlurBitmap && dimOverlay) {
+                    canvas.drawColor(DARK_OVERLAY_COLOR, PorterDuff.Mode.SRC_OVER);
+                }
+                return;
+            }
+
+            if (alphaFactor >= 0.999f) {
                 if (hasBlurBitmap) {
+                    bitmapPaint.setAlpha(255);
                     drawCenterCropAligned(canvas, blurred, bitmapPaint, srcRect, dstRect,
                             targetW, targetH, offsetX, offsetY);
                 }
@@ -129,62 +114,16 @@ public final class Appearance {
                 return;
             }
 
-            boolean fullyHidden = (wipeMode == BLUR_WIPE_SHOW && wipeProgress <= 0.001f)
-                    || (wipeMode == BLUR_WIPE_HIDE && wipeProgress >= 0.999f);
-            if (fullyHidden) {
-                if (!hasBlurBitmap && dimOverlay) {
-                    canvas.drawColor(DARK_OVERLAY_COLOR, PorterDuff.Mode.SRC_OVER);
-                }
-                return;
-            }
-
-            if (!hasBlurBitmap) {
-                if (dimOverlay) {
-                    canvas.drawColor(DARK_OVERLAY_COLOR, PorterDuff.Mode.SRC_OVER);
-                }
-                return;
-            }
-
-            float featherW = Math.max(targetW * 0.42f, 120f);
-            float windowEdgeX = targetW - wipeProgress * (targetW + featherW);
-            float localEdgeX = windowEdgeX - offsetX;
-            if (wipeMode == BLUR_WIPE_SHOW) {
-                gradMatrix.setScale(featherW, 1f);
-                gradMatrix.postTranslate(localEdgeX, 0f);
-            } else {
-                gradMatrix.setScale(-featherW, 1f);
-                gradMatrix.postTranslate(localEdgeX + featherW, 0f);
-            }
-            maskGradient.setLocalMatrix(gradMatrix);
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                if (lastBitmap != blurred || bitmapShader == null) {
-                    lastBitmap = blurred;
-                    bitmapShader = new BitmapShader(blurred, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                }
-                int bmpW = blurred.getWidth();
-                int bmpH = blurred.getHeight();
-                if (bmpW > 0 && bmpH > 0) {
-                    float scale = Math.max((float) targetW / bmpW, (float) targetH / bmpH);
-                    float dx = (targetW - bmpW * scale) * 0.5f - offsetX;
-                    float dy = (targetH - bmpH * scale) * 0.5f - offsetY;
-                    bitmapMatrix.setScale(scale, scale);
-                    bitmapMatrix.postTranslate(dx, dy);
-                    bitmapShader.setLocalMatrix(bitmapMatrix);
-                    shaderPaint.setShader(new ComposeShader(bitmapShader, maskGradient, PorterDuff.Mode.DST_IN));
-                    canvas.drawRect(0f, 0f, canvasW, canvasH, shaderPaint);
-                }
-            } else {
-                int saved = canvas.saveLayer(0f, 0f, canvasW, canvasH, null);
+            if (hasBlurBitmap) {
+                bitmapPaint.setAlpha(Math.round(255f * alphaFactor));
                 drawCenterCropAligned(canvas, blurred, bitmapPaint, srcRect, dstRect,
                         targetW, targetH, offsetX, offsetY);
-                canvas.drawRect(0f, 0f, canvasW, canvasH, maskPaint);
-                canvas.restoreToCount(saved);
-            }
-
-            if (dimOverlay) {
-                dimGradient.setLocalMatrix(gradMatrix);
-                canvas.drawRect(0f, 0f, canvasW, canvasH, dimPaint);
+                if (dimOverlay) {
+                    int dimAlpha = Math.round(DARK_OVERLAY_ALPHA * alphaFactor);
+                    canvas.drawColor((dimAlpha << 24) | DARK_OVERLAY_RGB, PorterDuff.Mode.SRC_OVER);
+                }
+            } else if (dimOverlay) {
+                canvas.drawColor(DARK_OVERLAY_COLOR, PorterDuff.Mode.SRC_OVER);
             }
         }
     }

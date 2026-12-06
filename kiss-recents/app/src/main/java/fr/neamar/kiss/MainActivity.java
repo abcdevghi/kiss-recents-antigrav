@@ -65,6 +65,7 @@ import fr.neamar.kiss.ui.WallpaperClearLayout;
 import fr.neamar.kiss.utils.DrawableUtils;
 import fr.neamar.kiss.utils.Log;
 import fr.neamar.kiss.utils.RecentsBridgeClient;
+import fr.neamar.kiss.utils.RunningApps;
 import fr.neamar.kiss.utils.SystemBars;
 import fr.neamar.kiss.utils.Utilities;
 import fr.neamar.kiss.utils.WallpaperBlurCache;
@@ -330,6 +331,17 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                 }
                 if (changed && lastWallpaperEnabled && lastBlurEnabled && lastHasCachedBlur && getWindow() != null) {
                     getWindow().getDecorView().invalidate();
+                }
+            }
+
+            @Override
+            public void onLabelsReadyForDeferredWork() {
+                if (prefs != null && Appearance.isWallpaperEnabled(prefs) && Appearance.isBlurEnabled(prefs)
+                        && WallpaperBlurCache.get(MainActivity.this) == null) {
+                    requestWallpaperBlurAsync();
+                }
+                if (RecentsBridgeClient.isAvailable() && !isRootActivated() && RunningApps.isBridgeMemoryStale()) {
+                    RunningApps.refreshBridgeMemoryAsync(MainActivity.this::refreshSearchRecordsQuietly);
                 }
             }
         });
@@ -1197,27 +1209,35 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             carousel.setTransparentViewport(wallpaperEnabled);
         }
 
-        if (wallpaperEnabled && blurEnabled) {
-            final WeakReference<MainActivity> activityRef = new WeakReference<>(this);
-            WallpaperBlurCache.requestAsyncIfNeeded(this, () -> {
-                MainActivity activity = activityRef.get();
-                if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+        boolean shouldDeferBlur = wallpaperEnabled && blurEnabled
+                && WallpaperBlurCache.get(this) == null
+                && carousel != null
+                && carousel.isLabelsFirstFramePending();
+        if (wallpaperEnabled && blurEnabled && !shouldDeferBlur) {
+            requestWallpaperBlurAsync();
+        }
+    }
+
+    private void requestWallpaperBlurAsync() {
+        final WeakReference<MainActivity> activityRef = new WeakReference<>(this);
+        WallpaperBlurCache.requestAsyncIfNeeded(this, () -> {
+            MainActivity activity = activityRef.get();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                if (activity.isFinishing() || activity.isDestroyed()) {
                     return;
                 }
-                activity.runOnUiThread(() -> {
-                    if (activity.isFinishing() || activity.isDestroyed()) {
-                        return;
-                    }
-                    activity.syncWallpaperEffects(false);
-                    if (activity.rootLayout != null) {
-                        activity.rootLayout.invalidate();
-                    }
-                    if (activity.getWindow() != null) {
-                        activity.getWindow().getDecorView().invalidate();
-                    }
-                });
+                activity.syncWallpaperEffects(false);
+                if (activity.rootLayout != null) {
+                    activity.rootLayout.invalidate();
+                }
+                if (activity.getWindow() != null) {
+                    activity.getWindow().getDecorView().invalidate();
+                }
             });
-        }
+        });
     }
 
     private void disableActivityTransition() {
@@ -1294,6 +1314,16 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             return;
         }
         SearchHandler.getInstance().search(Searcher.Type.HISTORY, this, "", false);
+    }
+
+    private void refreshSearchRecordsQuietly() {
+        if (!resumed || isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (carousel != null && carousel.isAnimating()) {
+            return;
+        }
+        SearchHandler.getInstance().search(Searcher.Type.HISTORY, this, "", true);
     }
 
     public void displayLoader(boolean display) {
