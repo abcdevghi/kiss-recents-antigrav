@@ -601,7 +601,7 @@ final class CarouselScrollController {
         if (rawOvershoot < 0f) {
             return edge - rubberBand(-rawOvershoot, MOMENTUM_OVERSHOOT_MAX_ITEMS);
         }
-        return edge + rubberBand(rawOvershoot, MOMENTUM_OVERSCROLL_MAX_ITEMS);
+        return edge + rubberBand(rawOvershoot, MOMENTUM_OVERSHOOT_MAX_ITEMS);
     }
 
     private static float unmapOverscroll(float mappedPos, float maxScroll) {
