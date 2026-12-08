@@ -27,7 +27,6 @@ public class ProfileChangedHandler extends BroadcastReceiver {
 
             DataHandler dataHandler = KissApplication.getApplication(context).getDataHandler();
             dataHandler.removeFromExcluded(user);
-            dataHandler.removeFromFavorites(user);
         }
 
         if (Intent.ACTION_MANAGED_PROFILE_ADDED.equals(intent.getAction()) ||

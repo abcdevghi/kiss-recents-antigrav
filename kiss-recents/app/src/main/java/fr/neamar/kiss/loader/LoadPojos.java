@@ -6,7 +6,6 @@ import android.os.AsyncTask;
 import java.lang.ref.WeakReference;
 import java.util.List;
 
-import fr.neamar.kiss.KissApplication;
 import fr.neamar.kiss.dataprovider.Provider;
 import fr.neamar.kiss.pojo.Pojo;
 import fr.neamar.kiss.utils.Log;

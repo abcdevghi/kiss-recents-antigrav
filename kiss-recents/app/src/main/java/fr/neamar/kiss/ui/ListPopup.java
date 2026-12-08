@@ -13,7 +13,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.StringRes;
 
 import fr.neamar.kiss.R;
-import fr.neamar.kiss.utils.SystemUiVisibilityHelper;
 
 public class ListPopup extends PopupWindow {
     private final View.OnClickListener mClickListener;
@@ -22,7 +21,6 @@ public class ListPopup extends PopupWindow {
     private OnItemClickListener mItemClickListener;
     private DataSetObserver mObserver;
     private ListAdapter mAdapter;
-    private SystemUiVisibilityHelper mSystemUiVisibilityHelper;
     private boolean dismissOnClick = true;
 
     public ListPopup(Context context) {
@@ -61,17 +59,6 @@ public class ListPopup extends PopupWindow {
         mItemLongClickListener = onItemLongClickListener;
     }
 
-    public void setVisibilityHelper(SystemUiVisibilityHelper systemUiVisibility) {
-        mSystemUiVisibilityHelper = systemUiVisibility;
-        mSystemUiVisibilityHelper.addPopup();
-    }
-
-    @Override
-    public void dismiss() {
-        super.dismiss();
-        if (mSystemUiVisibilityHelper != null)
-            mSystemUiVisibilityHelper.popPopup();
-    }
 
     public ListAdapter getAdapter() {
         return mAdapter;
@@ -127,9 +114,6 @@ public class ListPopup extends PopupWindow {
 
     public void show(View anchor, float anchorOverlap) {
         updateItems();
-
-        if (mSystemUiVisibilityHelper != null)
-            mSystemUiVisibilityHelper.copyVisibility(getContentView());
 
         // don't steal the focus, this will prevent the keyboard from changing
         setFocusable(false);

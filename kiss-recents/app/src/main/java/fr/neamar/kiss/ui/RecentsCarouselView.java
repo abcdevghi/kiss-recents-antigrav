@@ -13,7 +13,6 @@ import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.util.SparseArray;
 import android.util.SparseIntArray;
@@ -34,7 +33,6 @@ import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
-import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -108,24 +106,21 @@ public class RecentsCarouselView extends FrameLayout {
     private static final float DISMISS_THRESHOLD_RATIO = 0.35f;
     private static final long CLEAR_ALL_STAGGER_MS = 28L;
     private static final long CLEAR_ALL_SLIDE_DURATION_MS = 200L;
-    private static final float FAST_WHEEL_ITEMS_PER_SEC = 5.5f;
     private static final long THUMBNAIL_STABILIZE_DELAY_MS = 75L;
-    private static final float EDGE_OVERSCROLL_RANGE_ITEMS = 2.6f;
-    private static final float MOMENTUM_OVERSHOOT_MAX_ITEMS = 0.70f;
-    private static final float MOMENTUM_OVERSHOOT_BRAKE_RATE = 13.0f;
-    private static final float MOMENTUM_OVERSHOOT_STOP_VEL = 1.8f;
-    private static final float WHEEL_DETENT_AMP = 0.075f;
-    private static final float LOW_VEL_SNAP_SPEED = 1.35f;
-    private static final float FLICK_NOTCH_CATCH_DIST = 0.14f;
-    private static final float FLICK_NOTCH_CATCH_SPEED = 2.0f;
-    private static final float SPRING_STIFFNESS = 460f;
-    private static final float SPRING_DAMPING_RATIO = 0.72f;
-    private static final float SPRING_STOP_POS_EPS = 0.003f;
-    private static final float SPRING_STOP_VEL_EPS = 0.10f;
     private static final int REFLOW_DURATION_MS = 220;
     private static final long LAUNCH_ENTRANCE_DURATION_MS = 245L;
     private static final long LAUNCH_EXIT_DURATION_MS = 205L;
     private static final int MAX_RECYCLED_POOL_SIZE = 16;
+    private static final int SESAME_SAT_STEPS = 24;
+    private static final ColorMatrixColorFilter[] SESAME_SAT_FILTERS = new ColorMatrixColorFilter[SESAME_SAT_STEPS];
+
+    static {
+        ColorMatrix matrix = new ColorMatrix();
+        for (int i = 1; i < SESAME_SAT_STEPS; i++) {
+            matrix.setSaturation(i / (float) SESAME_SAT_STEPS);
+            SESAME_SAT_FILTERS[i] = new ColorMatrixColorFilter(matrix);
+        }
+    }
 
     private static final Interpolator LINEAR = new LinearInterpolator();
     private static final Interpolator FAST_OUT_SLOW_IN = new PathInterpolator(0.4f, 0f, 0.2f, 1f);
@@ -164,7 +159,7 @@ public class RecentsCarouselView extends FrameLayout {
     private final float scrollbarMinThumbPx;
     private final int separatorGapPx;
 
-    private final OverScroller scrollScroller;
+    private final CarouselScrollController scrollController;
     private final SparseArray<View> boundUnfocusedViews = new SparseArray<>();
     private final List<View> recycledUnfocusedViews = new ArrayList<>();
     private final List<View> recycledUnfocusedBannerViews = new ArrayList<>();
@@ -231,11 +226,9 @@ public class RecentsCarouselView extends FrameLayout {
     private int bannerBoundAdapterPos = -1;
     private String selectedPojoId;
 
-    private float scrollItemPos = 0f;
     private float grabScale = 1f;
     private float horizontalSwipePx = 0f;
     private float contextMenuProgress = 0f;
-    private float scrollSwayPx = 0f;
     private boolean grabbed = false;
     private int grabbedVisualIndex = -1;
     private boolean inLayout = false;
@@ -247,10 +240,8 @@ public class RecentsCarouselView extends FrameLayout {
     private boolean animatingClearAll = false;
     private boolean animatingSingleDismiss = false;
 
-    private ValueAnimator scrollAnimator;
     private ValueAnimator grabAnimator;
     private ValueAnimator horizontalAnimator;
-    private ValueAnimator swayAnimator;
     private ValueAnimator dismissAnimator;
     private ValueAnimator clearAllAnimator;
     private ValueAnimator shrinkAnimator;
@@ -285,11 +276,10 @@ public class RecentsCarouselView extends FrameLayout {
     private float sesameStartWidth = 0f;
     private float sesameStartHeight = 0f;
     private float sesameTargetHeight = 0f;
-    private float lastSesameSat = -1f;
+    private int lastSesameSatBucket = -1;
     private float lastSesameOutlineRadius = -1f;
     private float sesameBannerBaseElevationPx = 0f;
     private boolean sesameUnfocusedHidden = false;
-    private final ColorMatrix sesameSatMatrix = new ColorMatrix();
 
     private DragMode dragMode = DragMode.NONE;
     private float downX;
@@ -328,23 +318,16 @@ public class RecentsCarouselView extends FrameLayout {
     private String pendingDismissReplacementPojoId;
 
     private boolean suppressContextMenuOnHorizontalSnap = false;
-    private float rawScrollItemPos = 0f;
-    private float wheelSpeedItemsPerSec = 0f;
-    private long lastVelSampleTimeMs = 0L;
     private boolean thumbnailsSuppressed = false;
     private boolean bannerBoundLightweight = false;
     private boolean labelsFirstFramePending = true;
     private boolean deferHeavyVisuals = false;
     private boolean transparentViewport = false;
-    private boolean overshootBrakingActive = false;
-    private float brakingEdge = 0f;
-    private float brakingRawOvershoot = 0f;
-    private float brakingVelItemsPerSec = 0f;
-    private long lastBrakingTickMs = 0L;
-    private boolean springSnapActive = false;
-    private float springTargetPos = 0f;
-    private float springVelocityItemsPerSec = 0f;
-    private long lastSpringTickMs = 0L;
+
+    private int frameSlotCount = 0;
+    private float[] frameCenterY = new float[0];
+    private int[] frameSlotHeight = new int[0];
+    private float[] frameAdjFactor = new float[0];
 
     private final Runnable stabilizeThumbnailsRunnable = new Runnable() {
         @Override
@@ -387,188 +370,13 @@ public class RecentsCarouselView extends FrameLayout {
                         }
                     } else if (uv != null && Boolean.TRUE.equals(uv.getTag(R.id.item_app_icon))
                             && item instanceof AppResult) {
-                        ((AppResult) item).display(getContext(), uv, RecentsCarouselView.this, null, false);
+                        ((AppResult) item).display(getContext(), uv, RecentsCarouselView.this, false);
                     }
                 }
                 requestSnapshotsAroundSelection(true);
             }
             if (callback != null) {
                 callback.onLabelsReadyForDeferredWork();
-            }
-        }
-    };
-
-    private final Runnable flingTick = new Runnable() {
-        @Override
-        public void run() {
-            if (springSnapActive) {
-                long now = SystemClock.uptimeMillis();
-                float dt = clamp((now - lastSpringTickMs) / 1000f, 0.001f, 0.033f);
-                lastSpringTickMs = now;
-                int subSteps = dt > 0.012f ? 2 : 1;
-                float subDt = dt / subSteps;
-                float omega = (float) Math.sqrt(SPRING_STIFFNESS);
-                float dampingCoeff = 2f * SPRING_DAMPING_RATIO * omega;
-                float oldPos = scrollItemPos;
-                for (int s = 0; s < subSteps; s++) {
-                    float accel = SPRING_STIFFNESS * (springTargetPos - scrollItemPos)
-                            - dampingCoeff * springVelocityItemsPerSec;
-                    springVelocityItemsPerSec += accel * subDt;
-                    scrollItemPos += springVelocityItemsPerSec * subDt;
-                }
-                float avgVel = (scrollItemPos - oldPos) / dt;
-                scrollSwayPx = tiltSwayOvershoot
-                        ? clamp(avgVel * DrawableUtils.dpToPx(getContext(), 2.5f), -maxScrollSwayPx, maxScrollSwayPx)
-                        : 0f;
-                updateWheelSpeed(oldPos, scrollItemPos);
-                thumbnailsSuppressed = isWheelMovingFast();
-                updateAutoSelectionFromScroll(isSnapScrollEnabled());
-
-                if (Math.abs(springTargetPos - scrollItemPos) < SPRING_STOP_POS_EPS
-                        && Math.abs(springVelocityItemsPerSec) < SPRING_STOP_VEL_EPS) {
-                    scrollItemPos = springTargetPos;
-                    springSnapActive = false;
-                    springVelocityItemsPerSec = 0f;
-                    updateAutoSelectionFromScroll(false);
-                    onWheelStabilized();
-                    releaseScrollSway();
-                    layoutCarousel();
-                    return;
-                }
-                layoutCarousel();
-                postOnAnimation(this);
-                return;
-            }
-
-            if (overshootBrakingActive) {
-                boolean snapScroll = isSnapScrollEnabled();
-                if (!tiltSwayOvershoot) {
-                    float maxScroll = getMaxScrollItems();
-                    overshootBrakingActive = false;
-                    scrollItemPos = clamp(scrollItemPos, 0f, maxScroll);
-                    rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                    scrollSwayPx = 0f;
-                    updateAutoSelectionFromScroll(false);
-                    onWheelStabilized();
-                    layoutCarousel();
-                    return;
-                }
-                long now = SystemClock.uptimeMillis();
-                float dt = clamp((now - lastBrakingTickMs) / 1000f, 0.001f, 0.05f);
-                lastBrakingTickMs = now;
-                brakingVelItemsPerSec *= (float) Math.exp(-MOMENTUM_OVERSHOOT_BRAKE_RATE * dt);
-                brakingRawOvershoot += brakingVelItemsPerSec * dt;
-                float oldPos = scrollItemPos;
-                scrollItemPos = mapMomentumOvershoot(brakingEdge, brakingRawOvershoot);
-                float vel = (scrollItemPos - oldPos) / dt;
-                scrollSwayPx = clamp(vel * DrawableUtils.dpToPx(getContext(), 6f), -maxScrollSwayPx, maxScrollSwayPx);
-                updateWheelSpeed(oldPos, scrollItemPos);
-                thumbnailsSuppressed = isWheelMovingFast();
-                updateAutoSelectionFromScroll(snapScroll);
-
-                if (Math.abs(brakingVelItemsPerSec) <= MOMENTUM_OVERSHOOT_STOP_VEL) {
-                    overshootBrakingActive = false;
-                    snapScrollTo(brakingEdge, true, true);
-                    releaseScrollSway();
-                    return;
-                }
-                layoutCarousel();
-                postOnAnimation(this);
-                return;
-            }
-
-            if (scrollScroller.computeScrollOffset()) {
-                boolean snapScroll = isSnapScrollEnabled();
-                float oldPos = scrollItemPos;
-                float nextPos = scrollScroller.getCurrY() / 1000f;
-                float maxScroll = getMaxScrollItems();
-                if (nextPos < 0f || nextPos > maxScroll) {
-                    if (!tiltSwayOvershoot) {
-                        scrollScroller.abortAnimation();
-                        scrollItemPos = clamp(nextPos, 0f, maxScroll);
-                        rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                        scrollSwayPx = 0f;
-                        updateWheelSpeed(oldPos, scrollItemPos);
-                        thumbnailsSuppressed = false;
-                        updateAutoSelectionFromScroll(false);
-                        onWheelStabilized();
-                        layoutCarousel();
-                        return;
-                    }
-                    float edge = nextPos < 0f ? 0f : maxScroll;
-                    float sign = nextPos < 0f ? -1f : 1f;
-                    float scrollerSpeed = Math.max(2f, scrollScroller.getCurrVelocity() / 1000f);
-                    scrollScroller.abortAnimation();
-                    overshootBrakingActive = true;
-                    brakingEdge = edge;
-                    brakingRawOvershoot = clamp(nextPos - edge, -0.15f, 0.15f);
-                    brakingVelItemsPerSec = sign * Math.min(scrollerSpeed * 0.65f, 24f);
-                    lastBrakingTickMs = SystemClock.uptimeMillis();
-                    scrollItemPos = mapMomentumOvershoot(brakingEdge, brakingRawOvershoot);
-                    float vel = (scrollItemPos - oldPos) * 60f;
-                    scrollSwayPx = clamp(vel * DrawableUtils.dpToPx(getContext(), 6f), -maxScrollSwayPx, maxScrollSwayPx);
-                    updateWheelSpeed(oldPos, scrollItemPos);
-                    thumbnailsSuppressed = isWheelMovingFast();
-                    updateAutoSelectionFromScroll(snapScroll);
-                    layoutCarousel();
-                    postOnAnimation(this);
-                    return;
-                }
-
-                scrollItemPos = nextPos;
-                float vel = (scrollItemPos - oldPos) * 60f;
-                scrollSwayPx = tiltSwayOvershoot
-                        ? clamp(vel * DrawableUtils.dpToPx(getContext(), 6f), -maxScrollSwayPx, maxScrollSwayPx)
-                        : 0f;
-                updateWheelSpeed(oldPos, scrollItemPos);
-                thumbnailsSuppressed = isWheelMovingFast();
-                updateAutoSelectionFromScroll(snapScroll);
-
-                if (snapScroll && scrollItemPos >= 0f && scrollItemPos <= maxScroll) {
-                    int maxIdxInt = Math.max(0, getItemCount() - 1);
-                    int nearestIdx = Math.round(clamp(scrollItemPos, 0f, maxIdxInt));
-                    float curSpeedItems = scrollScroller.getCurrVelocity() / 1000f;
-                    float distToSelected = Math.abs(scrollItemPos - nearestIdx);
-                    if (curSpeedItems <= LOW_VEL_SNAP_SPEED
-                            || (distToSelected <= FLICK_NOTCH_CATCH_DIST && curSpeedItems <= FLICK_NOTCH_CATCH_SPEED)) {
-                        float moveDir = nextPos >= oldPos ? 1f : -1f;
-                        boolean movingTowardSelected = (nearestIdx - scrollItemPos) * moveDir >= 0f;
-                        float transferVel = movingTowardSelected
-                                ? clamp(moveDir * curSpeedItems * 0.60f, -3.5f, 3.5f)
-                                : clamp(moveDir * Math.min(curSpeedItems, 0.8f) * 0.25f, -0.2f, 0.2f);
-                        scrollScroller.abortAnimation();
-                        startSpringSnap(nearestIdx, transferVel);
-                        releaseScrollSway();
-                        return;
-                    }
-                }
-
-                layoutCarousel();
-                postOnAnimation(this);
-            } else {
-                if (!isSnapScrollEnabled()) {
-                    float maxScroll = getMaxScrollItems();
-                    if (scrollItemPos < 0f || scrollItemPos > maxScroll) {
-                        if (tiltSwayOvershoot) {
-                            snapScrollTo(clamp(scrollItemPos, 0f, maxScroll), true, true);
-                        } else {
-                            scrollItemPos = clamp(scrollItemPos, 0f, maxScroll);
-                            rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                            updateAutoSelectionFromScroll(false);
-                            onWheelStabilized();
-                            layoutCarousel();
-                        }
-                    } else {
-                        rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                        updateAutoSelectionFromScroll(false);
-                        onWheelStabilized();
-                        layoutCarousel();
-                    }
-                    releaseScrollSway();
-                } else {
-                    snapScrollToNearest(true);
-                    releaseScrollSway();
-                }
             }
         }
     };
@@ -684,8 +492,52 @@ public class RecentsCarouselView extends FrameLayout {
             }
         }
 
-        scrollScroller = new OverScroller(context, DECELERATE);
-        updateScrollFriction();
+        scrollController = new CarouselScrollController(this, new CarouselScrollController.Host() {
+            @Override
+            public float getMaxScrollItems() {
+                return RecentsCarouselView.this.getMaxScrollItems();
+            }
+
+            @Override
+            public float getSlotStepPx() {
+                return RecentsCarouselView.this.getSlotStepPx();
+            }
+
+            @Override
+            public boolean isSnapScrollEnabled() {
+                return RecentsCarouselView.this.isSnapScrollEnabled();
+            }
+
+            @Override
+            public boolean isTiltSwayOvershootEnabled() {
+                return tiltSwayOvershoot;
+            }
+
+            @Override
+            public void onScrollFrame(boolean movingFast, boolean playSnapHaptic, boolean updateAutoSelection) {
+                thumbnailsSuppressed = movingFast;
+                showScrollbarTemporarily(true);
+                scheduleThumbnailStabilize();
+                if (updateAutoSelection) {
+                    updateAutoSelectionFromScroll(playSnapHaptic);
+                }
+                layoutCarousel();
+            }
+
+            @Override
+            public void onScrollSettled(boolean updateAutoSelection) {
+                if (updateAutoSelection) {
+                    updateAutoSelectionFromScroll(false);
+                }
+                onWheelStabilized();
+                layoutCarousel();
+            }
+
+            @Override
+            public void onSwayFrame() {
+                layoutCarousel();
+            }
+        }, maxScrollSwayPx);
         initContextMenuLayer(context);
     }
 
@@ -811,7 +663,6 @@ public class RecentsCarouselView extends FrameLayout {
     public void setSelectedBanner(boolean selectedBanner) {
         if (this.selectedBanner != selectedBanner) {
             this.selectedBanner = selectedBanner;
-            updateScrollFriction();
             clearAllItemViews();
             if (!selectedBanner && bannerView != null) {
                 bannerView.setVisibility(View.GONE);
@@ -821,11 +672,9 @@ public class RecentsCarouselView extends FrameLayout {
                 if (selectedBanner && selectedAdapterPos < 0) {
                     selectedAdapterPos = resolveDefaultAdapterPos(count);
                     selectedPojoId = adapter.getItem(selectedAdapterPos).getPojoId();
-                    scrollItemPos = adapterToVisualPos(selectedAdapterPos);
-                    rawScrollItemPos = unmapScrollPos(scrollItemPos, Math.max(0, count - 1));
+                    scrollController.setImmediate(adapterToVisualPos(selectedAdapterPos));
                 } else if (isPlainListMode()) {
-                    scrollItemPos = clamp(scrollItemPos, 0f, getMaxScrollItems());
-                    rawScrollItemPos = unmapScrollPos(scrollItemPos, getMaxScrollItems());
+                    scrollController.clampToBounds(getMaxScrollItems());
                 }
                 layoutCarousel();
                 if (selectedBanner) {
@@ -873,11 +722,10 @@ public class RecentsCarouselView extends FrameLayout {
             int count = getItemCount();
             if (count > 0) {
                 if (isPlainListMode()) {
-                    scrollItemPos = reverseOrder ? 0f : getPlainListMaxScrollItems(count, getHeight());
+                    scrollController.setImmediate(reverseOrder ? 0f : getPlainListMaxScrollItems(count, getHeight()));
                 } else if (selectedAdapterPos >= 0) {
-                    scrollItemPos = adapterToVisualPos(selectedAdapterPos);
+                    scrollController.setImmediate(adapterToVisualPos(selectedAdapterPos));
                 }
-                rawScrollItemPos = unmapScrollPos(scrollItemPos, getMaxScrollItems());
                 clearAllItemViews();
                 layoutCarousel();
             }
@@ -891,7 +739,6 @@ public class RecentsCarouselView extends FrameLayout {
             this.moreBanners = enabled;
             this.moreBannersAll = all;
             this.moreBannersCalculatedSize = calc;
-            updateScrollFriction();
             clearAllItemViews();
             if (getItemCount() > 0) {
                 layoutCarousel();
@@ -930,22 +777,14 @@ public class RecentsCarouselView extends FrameLayout {
         if (this.tiltSwayOvershoot != tiltSwayOvershoot) {
             this.tiltSwayOvershoot = tiltSwayOvershoot;
             if (!tiltSwayOvershoot) {
-                cancelAnimator(swayAnimator);
-                scrollSwayPx = 0f;
-                overshootBrakingActive = false;
-                float maxScroll = getMaxScrollItems();
-                scrollItemPos = clamp(scrollItemPos, 0f, maxScroll);
-                rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
+                scrollController.clampToBounds(getMaxScrollItems());
             }
             layoutCarousel();
         }
     }
 
     public void setTactileScrollSnapping(boolean tactileScrollSnapping) {
-        if (this.tactileScrollSnapping != tactileScrollSnapping) {
-            this.tactileScrollSnapping = tactileScrollSnapping;
-            updateScrollFriction();
-        }
+        this.tactileScrollSnapping = tactileScrollSnapping;
     }
 
     public void setLaunchEntranceAnim(boolean launchEntranceAnim) {
@@ -1044,26 +883,6 @@ public class RecentsCarouselView extends FrameLayout {
         return overflowPx / Math.max(1f, unfocusedHeightPx);
     }
 
-    private float computePlainListCenterY(int visualIdx, int count, int height) {
-        float contentH = getPlainListContentHeight(count);
-        float sepBefore = 0f;
-        if (shouldShowSectionSeparators()) {
-            for (int i = 0; i < sectionBoundaryVisuals.size(); i++) {
-                if (visualIdx >= sectionBoundaryVisuals.get(i)) {
-                    sepBefore += separatorGapPx;
-                }
-            }
-        }
-        float baseTopY = contentH <= height
-                ? (reverseOrder ? 0f : (height - contentH)) - scrollItemPos * unfocusedHeightPx
-                : -scrollItemPos * unfocusedHeightPx;
-        return baseTopY + visualIdx * (float) unfocusedHeightPx + sepBefore + unfocusedHeightPx * 0.5f;
-    }
-
-    private void updateScrollFriction() {
-        scrollScroller.setFriction(ViewConfiguration.getScrollFriction() * (isSnapScrollEnabled() ? 1.75f : 1.0f));
-    }
-
     public void setShowScrollbar(boolean showScrollbar) {
         if (this.showScrollbar != showScrollbar) {
             this.showScrollbar = showScrollbar;
@@ -1088,7 +907,7 @@ public class RecentsCarouselView extends FrameLayout {
         boolean wasActive = openSesameActive;
         openSesameActive = false;
         openSesameProgress = 0f;
-        lastSesameSat = -1f;
+        lastSesameSatBucket = -1;
         lastSesameOutlineRadius = -1f;
         sesameUnfocusedHidden = false;
         for (int i = 0; i < boundUnfocusedViews.size(); i++) {
@@ -1192,14 +1011,9 @@ public class RecentsCarouselView extends FrameLayout {
                 return false;
             }
         }
-        removeCallbacks(flingTick);
+        scrollController.stopMotion();
         removeCallbacks(stabilizeThumbnailsRunnable);
         removeCallbacks(longPressRunnable);
-        if (!scrollScroller.isFinished()) {
-            scrollScroller.abortAnimation();
-        }
-        cancelAnimator(scrollAnimator);
-        cancelAnimator(swayAnimator);
         cancelAnimator(horizontalAnimator);
         cancelAnimator(grabAnimator);
         cancelAnimator(launchEntranceAnimator);
@@ -1266,17 +1080,12 @@ public class RecentsCarouselView extends FrameLayout {
         lastBannerParallaxTx = 0f;
         shrinkingAdapterPos = -1;
         shrinkProgress = 1f;
-        scrollItemPos = 0f;
-        rawScrollItemPos = 0f;
-        wheelSpeedItemsPerSec = 0f;
-        lastVelSampleTimeMs = 0L;
+        scrollController.reset();
+        frameSlotCount = 0;
         thumbnailsSuppressed = false;
         bannerBoundLightweight = false;
         labelsFirstFramePending = true;
         deferHeavyVisuals = false;
-        overshootBrakingActive = false;
-        springSnapActive = false;
-        springVelocityItemsPerSec = 0f;
         scrollbarEngaged = false;
         scrollbarEngagement = 0f;
         scrollbarVisibility = 0f;
@@ -1290,18 +1099,12 @@ public class RecentsCarouselView extends FrameLayout {
         pendingDismissReplacementPojoId = null;
         reflowStarts.clear();
         reflowProgress = 1f;
-        removeCallbacks(flingTick);
         removeCallbacks(stabilizeThumbnailsRunnable);
         removeCallbacks(deferredVisualsRunnable);
         removeCallbacks(longPressRunnable);
         removeCallbacks(hideScrollbarRunnable);
-        if (!scrollScroller.isFinished()) {
-            scrollScroller.abortAnimation();
-        }
-        cancelAnimator(scrollAnimator);
         cancelAnimator(grabAnimator);
         cancelAnimator(horizontalAnimator);
-        cancelAnimator(swayAnimator);
         cancelAnimator(dismissAnimator);
         cancelAnimator(clearAllAnimator);
         cancelAnimator(shrinkAnimator);
@@ -1322,7 +1125,6 @@ public class RecentsCarouselView extends FrameLayout {
         pendingPlainListInitialScroll = isPlainListMode();
         horizontalSwipePx = 0f;
         contextMenuProgress = 0f;
-        scrollSwayPx = 0f;
         dismissingVisualIndex = -1;
         dismissingDx = 0f;
         contextMenuLayer.setVisibility(View.GONE);
@@ -1344,19 +1146,17 @@ public class RecentsCarouselView extends FrameLayout {
         cancelAnimator(reflowAnimator);
         shrinkingAdapterPos = -1;
         shrinkProgress = 1f;
-        wheelSpeedItemsPerSec = 0f;
         thumbnailsSuppressed = false;
 
         int count = getItemCount();
         rebuildSectionGroups();
+        frameSlotCount = 0;
         if (count == 0) {
             labelsFirstFramePending = false;
             deferHeavyVisuals = false;
             selectedAdapterPos = -1;
             selectedPojoId = null;
-            scrollItemPos = 0f;
-            rawScrollItemPos = 0f;
-            overshootBrakingActive = false;
+            scrollController.reset();
             pendingReflowAfterDismiss = false;
             pendingDismissReplacementPojoId = null;
             pendingPlainListInitialScroll = false;
@@ -1407,16 +1207,15 @@ public class RecentsCarouselView extends FrameLayout {
             if (resetScrollIfFresh || pendingPlainListInitialScroll) {
                 int h = getHeight();
                 if (h > 0) {
-                    scrollItemPos = reverseOrder ? 0f : getPlainListMaxScrollItems(count, h);
+                    scrollController.setImmediate(reverseOrder ? 0f : getPlainListMaxScrollItems(count, h));
                     pendingPlainListInitialScroll = false;
                 } else {
-                    scrollItemPos = 0f;
+                    scrollController.setImmediate(0f);
                     pendingPlainListInitialScroll = true;
                 }
             } else {
-                scrollItemPos = clamp(scrollItemPos, 0f, getMaxScrollItems());
+                scrollController.clampToBounds(getMaxScrollItems());
             }
-            rawScrollItemPos = unmapScrollPos(scrollItemPos, getMaxScrollItems());
         } else {
             pendingPlainListInitialScroll = false;
             int resolvedPos = -1;
@@ -1431,16 +1230,15 @@ public class RecentsCarouselView extends FrameLayout {
             if (resolvedPos < 0) {
                 resolvedPos = resolveDefaultAdapterPos(count);
                 selectedPojoId = adapter.getItem(resolvedPos).getPojoId();
-                scrollItemPos = adapterToVisualPos(resolvedPos);
+                scrollController.setImmediate(adapterToVisualPos(resolvedPos));
             } else {
                 int resolvedVisual = adapterToVisualPos(resolvedPos);
-                if (dragMode == DragMode.NONE && !overshootBrakingActive && !springSnapActive && scrollScroller.isFinished()) {
-                    scrollItemPos = clamp(resolvedVisual, 0f, count - 1);
+                if (dragMode == DragMode.NONE && scrollController.isIdle()) {
+                    scrollController.setImmediate(clamp(resolvedVisual, 0f, count - 1));
                 } else {
-                    scrollItemPos = clamp(scrollItemPos, 0f, count - 1);
+                    scrollController.clampToBounds(count - 1);
                 }
             }
-            rawScrollItemPos = unmapScrollPos(scrollItemPos, Math.max(0, count - 1));
             selectedAdapterPos = resolvedPos;
         }
 
@@ -1593,9 +1391,9 @@ public class RecentsCarouselView extends FrameLayout {
                     Bitmap cachedSnapshot = deferHeavyVisuals ? null : getResolvedUnfocusedSnapshot(appResult);
                     appResult.displayUnfocusedBanner(getContext(), v, cachedSnapshot, greyscaleSnapshots, wantLight);
                 } else if (item instanceof AppResult) {
-                    ((AppResult) item).display(getContext(), v, this, null, wantLight);
+                    ((AppResult) item).display(getContext(), v, this, wantLight);
                 } else {
-                    item.display(getContext(), v, this, null);
+                    item.display(getContext(), v, this);
                 }
             }
         }
@@ -1608,15 +1406,9 @@ public class RecentsCarouselView extends FrameLayout {
             return;
         }
         deferHeavyVisuals = false;
-        removeCallbacks(flingTick);
+        scrollController.stopMotion();
         removeCallbacks(deferredVisualsRunnable);
         removeCallbacks(longPressRunnable);
-        if (!scrollScroller.isFinished()) {
-            scrollScroller.abortAnimation();
-        }
-        overshootBrakingActive = false;
-        springSnapActive = false;
-        cancelAnimator(scrollAnimator);
         cancelAnimator(horizontalAnimator);
         cancelAnimator(grabAnimator);
         cancelAnimator(launchEntranceAnimator);
@@ -1764,22 +1556,19 @@ public class RecentsCarouselView extends FrameLayout {
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
         pendingNotTouchedAction = null;
-        overshootBrakingActive = false;
-        springSnapActive = false;
+        scrollController.reset();
+        frameSlotCount = 0;
         pendingReflowAfterDismiss = false;
         pendingDismissReplacementPojoId = null;
         reflowStarts.clear();
         reflowProgress = 1f;
         deferHeavyVisuals = false;
-        removeCallbacks(flingTick);
         removeCallbacks(stabilizeThumbnailsRunnable);
         removeCallbacks(deferredVisualsRunnable);
         removeCallbacks(longPressRunnable);
         removeCallbacks(hideScrollbarRunnable);
-        cancelAnimator(scrollAnimator);
         cancelAnimator(grabAnimator);
         cancelAnimator(horizontalAnimator);
-        cancelAnimator(swayAnimator);
         cancelAnimator(dismissAnimator);
         cancelAnimator(clearAllAnimator);
         cancelAnimator(shrinkAnimator);
@@ -1846,14 +1635,9 @@ public class RecentsCarouselView extends FrameLayout {
     }
 
     private void handleActionDown(MotionEvent event) {
-        removeCallbacks(flingTick);
+        scrollController.beginDrag();
         removeCallbacks(stabilizeThumbnailsRunnable);
         removeCallbacks(longPressRunnable);
-        if (!scrollScroller.isFinished()) {
-            scrollScroller.abortAnimation();
-        }
-        cancelAnimator(scrollAnimator);
-        cancelAnimator(swayAnimator);
         cancelAnimator(horizontalAnimator);
         cancelAnimator(reflowAnimator);
         reflowStarts.clear();
@@ -1870,13 +1654,7 @@ public class RecentsCarouselView extends FrameLayout {
         dragMode = DragMode.NONE;
         longPressTriggered = false;
         dismissHapticFired = false;
-        overshootBrakingActive = false;
-        springSnapActive = false;
-        springVelocityItemsPerSec = 0f;
         suppressContextMenuOnHorizontalSnap = false;
-        rawScrollItemPos = unmapScrollPos(scrollItemPos, getMaxScrollItems());
-        wheelSpeedItemsPerSec = 0f;
-        lastVelSampleTimeMs = SystemClock.uptimeMillis();
         thumbnailsSuppressed = false;
         swipeStartX = downX;
         swipeStartOffsetPx = horizontalSwipePx;
@@ -1974,26 +1752,10 @@ public class RecentsCarouselView extends FrameLayout {
         }
 
         if (dragMode == DragMode.SCROLL_VERTICAL) {
-            boolean snapScroll = isSnapScrollEnabled();
             float stepDy = y - lastY;
             float pxPerItem = getSlotStepPx();
             float deltaItems = -stepDy / Math.max(1f, pxPerItem);
-            float maxScroll = getMaxScrollItems();
-            float oldPos = scrollItemPos;
-            rawScrollItemPos += deltaItems;
-            if (!tiltSwayOvershoot) {
-                rawScrollItemPos = clamp(rawScrollItemPos, 0f, maxScroll);
-            }
-            scrollItemPos = applyWheelDetent(rawScrollItemPos, maxScroll);
-            scrollSwayPx = tiltSwayOvershoot
-                    ? clamp(-stepDy * 0.35f, -maxScrollSwayPx, maxScrollSwayPx)
-                    : 0f;
-            updateWheelSpeed(oldPos, scrollItemPos);
-            thumbnailsSuppressed = isWheelMovingFast();
-            showScrollbarTemporarily(true);
-            scheduleThumbnailStabilize();
-            updateAutoSelectionFromScroll(snapScroll);
-            layoutCarousel();
+            scrollController.dragBy(deltaItems, stepDy);
         } else if (dragMode == DragMode.SWIPE_CONTEXT || dragMode == DragMode.SWIPE_DISMISS) {
             float rawSwipe = swipeStartOffsetPx + (x - swipeStartX);
             horizontalSwipePx = rawSwipe;
@@ -2038,15 +1800,7 @@ public class RecentsCarouselView extends FrameLayout {
         boolean snapScroll = isSnapScrollEnabled();
         if (dragMode == DragMode.SCROLLBAR_DRAG) {
             setScrollbarEngaged(false);
-            if (!snapScroll) {
-                float maxScroll = getMaxScrollItems();
-                scrollItemPos = clamp(scrollItemPos, 0f, maxScroll);
-                rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                onWheelStabilized();
-            } else {
-                snapScrollToNearest(true);
-            }
-            releaseScrollSway();
+            scrollController.finishScrollbarDrag();
         } else if (dragMode == DragMode.NONE) {
             if (isContextMenuOpen()) {
                 animateHorizontalTo(0f);
@@ -2062,7 +1816,7 @@ public class RecentsCarouselView extends FrameLayout {
                         if (selectedBanner) {
                             if (tappedAdapterPos == selectedAdapterPos) {
                                 if (snapScroll) {
-                                    snapScrollToNearest(false);
+                                    scrollController.snapToNearest(false);
                                 }
                             } else {
                                 selectAdapterPosition(tappedAdapterPos, true);
@@ -2074,64 +1828,14 @@ public class RecentsCarouselView extends FrameLayout {
                     }
                 }
             } else if (snapScroll) {
-                snapScrollToNearest(true);
+                scrollController.snapToNearest(true);
             }
+            scrollController.releaseSway();
             if (Math.abs(horizontalSwipePx) > 0.5f && !isContextMenuOpen()) {
                 animateHorizontalTo(0f);
             }
         } else if (dragMode == DragMode.SCROLL_VERTICAL) {
-            float maxScroll = getMaxScrollItems();
-            if (scrollItemPos < 0f || scrollItemPos > maxScroll) {
-                if (tiltSwayOvershoot) {
-                    snapScrollTo(clamp(scrollItemPos, 0f, maxScroll), true, true);
-                    releaseScrollSway();
-                } else {
-                    scrollItemPos = clamp(scrollItemPos, 0f, maxScroll);
-                    rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                    scrollSwayPx = 0f;
-                    onWheelStabilized();
-                    layoutCarousel();
-                }
-            } else if (!snapScroll) {
-                if (Math.abs(vy) >= rawMinFlingVelocity && maxScroll > 0.001f) {
-                    float pxPerItem = getSlotStepPx();
-                    int startMilli = Math.round(scrollItemPos * 1000f);
-                    int velMilli = Math.round((-vy / Math.max(1f, pxPerItem)) * 1000f);
-                    int minFling = tiltSwayOvershoot ? -100000 : 0;
-                    int maxFling = tiltSwayOvershoot
-                            ? Math.round(maxScroll * 1000f) + 100000
-                            : Math.round(maxScroll * 1000f);
-                    scrollScroller.fling(0, startMilli, 0, velMilli, 0, 0, minFling, maxFling, 0, 0);
-                    overshootBrakingActive = false;
-                    springSnapActive = false;
-                    postOnAnimation(flingTick);
-                } else {
-                    rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                    updateAutoSelectionFromScroll(false);
-                    onWheelStabilized();
-                    releaseScrollSway();
-                }
-            } else if (Math.abs(vy) >= minFlingVelocity) {
-                int maxIdx = Math.max(0, getItemCount() - 1);
-                float pxPerItem = getSlotStepPx();
-                float velItemsPerSec = -vy / Math.max(1f, pxPerItem);
-                if (Math.abs(velItemsPerSec) <= LOW_VEL_SNAP_SPEED) {
-                    snapScrollToNearest(true);
-                    releaseScrollSway();
-                } else {
-                    int startMilli = Math.round(scrollItemPos * 1000f);
-                    int velMilli = Math.round(velItemsPerSec * 1000f);
-                    int minFling = tiltSwayOvershoot ? -100000 : 0;
-                    int maxFling = tiltSwayOvershoot ? maxIdx * 1000 + 100000 : maxIdx * 1000;
-                    scrollScroller.fling(0, startMilli, 0, velMilli, 0, 0, minFling, maxFling, 0, 0);
-                    overshootBrakingActive = false;
-                    springSnapActive = false;
-                    postOnAnimation(flingTick);
-                }
-            } else {
-                snapScrollToNearest(true);
-                releaseScrollSway();
-            }
+            scrollController.finishDrag(vy, rawMinFlingVelocity, minFlingVelocity);
         } else if (dragMode == DragMode.SWIPE_CONTEXT) {
             boolean shouldOpen = horizontalSwipePx < -contextShiftPx * 0.35f || vx < -minFlingVelocity;
             if (swipeStartOffsetPx < -contextShiftPx * 0.5f
@@ -2163,38 +1867,11 @@ public class RecentsCarouselView extends FrameLayout {
     private void handleActionCancel() {
         removeCallbacks(longPressRunnable);
         setGrabbedVisual(grabbedVisualIndex, false);
-        boolean snapScroll = isSnapScrollEnabled();
         if (dragMode == DragMode.SCROLLBAR_DRAG) {
             setScrollbarEngaged(false);
-            if (!snapScroll) {
-                float maxScroll = getMaxScrollItems();
-                scrollItemPos = clamp(scrollItemPos, 0f, maxScroll);
-                rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                onWheelStabilized();
-            } else {
-                snapScrollToNearest(true);
-            }
-            releaseScrollSway();
+            scrollController.finishScrollbarDrag();
         } else if (dragMode == DragMode.SCROLL_VERTICAL) {
-            if (!snapScroll) {
-                float maxScroll = getMaxScrollItems();
-                if (scrollItemPos < 0f || scrollItemPos > maxScroll) {
-                    if (tiltSwayOvershoot) {
-                        snapScrollTo(clamp(scrollItemPos, 0f, maxScroll), true, true);
-                    } else {
-                        scrollItemPos = clamp(scrollItemPos, 0f, maxScroll);
-                        rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                        onWheelStabilized();
-                        layoutCarousel();
-                    }
-                } else {
-                    rawScrollItemPos = unmapScrollPos(scrollItemPos, maxScroll);
-                    onWheelStabilized();
-                }
-            } else {
-                snapScrollToNearest(true);
-            }
-            releaseScrollSway();
+            scrollController.finishDrag(0f, rawMinFlingVelocity, minFlingVelocity);
         } else if (dragMode == DragMode.SWIPE_CONTEXT) {
             boolean shouldOpen = horizontalSwipePx < -contextShiftPx * 0.5f;
             if (shouldOpen) {
@@ -2203,6 +1880,8 @@ public class RecentsCarouselView extends FrameLayout {
             animateHorizontalTo(shouldOpen ? -contextShiftPx : 0f);
         } else if (dragMode == DragMode.SWIPE_DISMISS) {
             animateHorizontalTo(0f);
+        } else {
+            scrollController.releaseSway();
         }
         resetTouchState();
     }
@@ -2250,7 +1929,7 @@ public class RecentsCarouselView extends FrameLayout {
         int targetVisual = adapterToVisualPos(adapterPos);
         if (adapterPos == selectedAdapterPos) {
             if (animate) {
-                snapScrollTo(targetVisual, true, false);
+                scrollController.animateTo(targetVisual, true, false);
             }
             return;
         }
@@ -2263,9 +1942,9 @@ public class RecentsCarouselView extends FrameLayout {
         if (animate) {
             startTransitionAnimations(previousPos);
             layoutCarousel();
-            snapScrollTo(targetVisual, true, false);
+            scrollController.animateTo(targetVisual, true, false);
         } else {
-            scrollItemPos = targetVisual;
+            scrollController.setImmediate(targetVisual);
             layoutCarousel();
         }
 
@@ -2285,7 +1964,7 @@ public class RecentsCarouselView extends FrameLayout {
         if (count == 0) {
             return;
         }
-        int centerVisual = Math.round(clamp(scrollItemPos, 0f, count - 1));
+        int centerVisual = Math.round(clamp(scrollController.getPosition(), 0f, count - 1));
         int centerAdapterPos = visualToAdapterPos(centerVisual);
         if (centerAdapterPos >= 0 && centerAdapterPos != selectedAdapterPos) {
             int previousPos = selectedAdapterPos;
@@ -2335,21 +2014,6 @@ public class RecentsCarouselView extends FrameLayout {
         }
     }
 
-    private void updateWheelSpeed(float prevPos, float newPos) {
-        long now = SystemClock.uptimeMillis();
-        if (lastVelSampleTimeMs > 0L) {
-            long dtMs = Math.max(8L, Math.min(120L, now - lastVelSampleTimeMs));
-            float instSpeed = Math.abs(newPos - prevPos) * (1000f / dtMs);
-            wheelSpeedItemsPerSec = wheelSpeedItemsPerSec * 0.55f + instSpeed * 0.45f;
-        }
-        lastVelSampleTimeMs = now;
-    }
-
-    private boolean isWheelMovingFast() {
-        return wheelSpeedItemsPerSec >= FAST_WHEEL_ITEMS_PER_SEC
-                || (springSnapActive && Math.abs(springVelocityItemsPerSec) >= FAST_WHEEL_ITEMS_PER_SEC);
-    }
-
     private void scheduleThumbnailStabilize() {
         removeCallbacks(stabilizeThumbnailsRunnable);
         postDelayed(stabilizeThumbnailsRunnable, THUMBNAIL_STABILIZE_DELAY_MS);
@@ -2357,7 +2021,6 @@ public class RecentsCarouselView extends FrameLayout {
 
     private void onWheelStabilized() {
         removeCallbacks(stabilizeThumbnailsRunnable);
-        wheelSpeedItemsPerSec = 0f;
         thumbnailsSuppressed = false;
         setScrollbarEngaged(false);
         showScrollbarTemporarily(false);
@@ -2387,82 +2050,6 @@ public class RecentsCarouselView extends FrameLayout {
             requestSnapshotsAroundSelection(true);
             layoutCarousel();
         }
-    }
-
-    private void startSpringSnap(float targetVisualPos, float initialVelocityItemsPerSec) {
-        removeCallbacks(flingTick);
-        cancelAnimator(scrollAnimator);
-        overshootBrakingActive = false;
-        if (!scrollScroller.isFinished()) {
-            scrollScroller.abortAnimation();
-        }
-        springTargetPos = targetVisualPos;
-        springVelocityItemsPerSec = initialVelocityItemsPerSec;
-        if (Math.abs(springTargetPos - scrollItemPos) < SPRING_STOP_POS_EPS
-                && Math.abs(springVelocityItemsPerSec) < SPRING_STOP_VEL_EPS) {
-            scrollItemPos = springTargetPos;
-            springSnapActive = false;
-            springVelocityItemsPerSec = 0f;
-            updateAutoSelectionFromScroll(false);
-            onWheelStabilized();
-            layoutCarousel();
-            return;
-        }
-        springSnapActive = true;
-        lastSpringTickMs = SystemClock.uptimeMillis();
-        postOnAnimation(flingTick);
-    }
-
-    private void snapScrollToNearest(boolean elastic) {
-        int count = getItemCount();
-        if (count == 0) {
-            return;
-        }
-        int target = Math.round(clamp(scrollItemPos, 0f, getMaxScrollItems()));
-        snapScrollTo(target, elastic, true);
-    }
-
-    private void snapScrollTo(float targetVisualPos, boolean elastic, final boolean updateAutoSelect) {
-        overshootBrakingActive = false;
-        springSnapActive = false;
-        springVelocityItemsPerSec = 0f;
-        removeCallbacks(flingTick);
-        if (Math.abs(scrollItemPos - targetVisualPos) < 0.002f) {
-            scrollItemPos = targetVisualPos;
-            if (updateAutoSelect) {
-                updateAutoSelectionFromScroll(false);
-            }
-            onWheelStabilized();
-            layoutCarousel();
-            return;
-        }
-        float dist = Math.abs(targetVisualPos - scrollItemPos);
-        boolean isEdgeSpring = elastic && (scrollItemPos < 0f || scrollItemPos > getMaxScrollItems());
-        boolean useElastic = elastic && tiltSwayOvershoot;
-        long duration = isEdgeSpring ? 210L : (useElastic ? Math.round(clamp(175f + dist * 40f, 180f, 235f)) : 185L);
-        cancelAnimator(scrollAnimator);
-        scrollAnimator = ValueAnimator.ofFloat(scrollItemPos, targetVisualPos);
-        scrollAnimator.setDuration(duration);
-        scrollAnimator.setInterpolator(useElastic ? ELASTIC_SNAP : FAST_OUT_SLOW_IN);
-        scrollAnimator.addUpdateListener(anim -> {
-            scrollItemPos = (float) anim.getAnimatedValue();
-            if (updateAutoSelect) {
-                updateAutoSelectionFromScroll(isSnapScrollEnabled());
-            }
-            layoutCarousel();
-        });
-        scrollAnimator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                scrollItemPos = targetVisualPos;
-                if (updateAutoSelect) {
-                    updateAutoSelectionFromScroll(false);
-                }
-                onWheelStabilized();
-                layoutCarousel();
-            }
-        });
-        scrollAnimator.start();
     }
 
     private void setGrabbedVisual(int visualIdx, final boolean nextGrabbed) {
@@ -2507,23 +2094,6 @@ public class RecentsCarouselView extends FrameLayout {
             }
         });
         grabAnimator.start();
-    }
-
-    private void releaseScrollSway() {
-        if (!tiltSwayOvershoot || Math.abs(scrollSwayPx) < 0.5f) {
-            scrollSwayPx = 0f;
-            layoutCarousel();
-            return;
-        }
-        cancelAnimator(swayAnimator);
-        swayAnimator = ValueAnimator.ofFloat(scrollSwayPx, 0f);
-        swayAnimator.setDuration(200);
-        swayAnimator.setInterpolator(OVERSHOOT);
-        swayAnimator.addUpdateListener(anim -> {
-            scrollSwayPx = (float) anim.getAnimatedValue();
-            layoutCarousel();
-        });
-        swayAnimator.start();
     }
 
     private void animateContextMenu(boolean open) {
@@ -2628,15 +2198,11 @@ public class RecentsCarouselView extends FrameLayout {
             return;
         }
         boolean plainList = isPlainListMode();
+        float scrollPos = scrollController.getPosition();
+        computeFrameSlots(count, height, scrollPos);
         float focalY = height * 0.52f;
         float arcRadius = Math.max(height * 0.95f, DrawableUtils.dpToPx(getContext(), 520f));
-        float stepPx = getSlotStepPx();
         int selectedVisualIdx = selectedBanner ? adapterToVisualPos(selectedAdapterPos) : -1;
-        boolean bannerGrabbed = (carouselDepthEffects && selectedVisualIdx >= 0 && grabbedVisualIndex == selectedVisualIdx);
-        float bannerScale = bannerGrabbed ? grabScale : 1f;
-        float grabInset = selectedBanner ? (bannerHeightPx * 0.5f * (1f - bannerScale)) : 0f;
-        int baseUnfocusedH = hasAllUnfocusedBanners() ? unfocusedBannerHeightPx : unfocusedHeightPx;
-        float extraHalf = selectedBanner ? Math.max(0f, (bannerHeightPx - baseUnfocusedH) * 0.5f - grabInset) : 0f;
         int unfocusedLeftMargin = (carouselArc || selectedBanner) ? horizontalMarginPx : 0;
 
         boolean calcSize = hasCalculatedBannerSize();
@@ -2660,10 +2226,9 @@ public class RecentsCarouselView extends FrameLayout {
                 float visualHeight = child.getHeight() * child.getScaleY();
                 reflowStarts.put(pojoId, new ReflowStart(centerY, screenLeft, visualHeight, child.getAlpha()));
             } else if (plainList) {
-                float centerY = computePlainListCenterY(v, count, height);
-                reflowStarts.put(pojoId, new ReflowStart(centerY, 0f, unfocusedHeightPx, 1f));
+                reflowStarts.put(pojoId, new ReflowStart(frameCenterY[v], 0f, unfocusedHeightPx, 1f));
             } else {
-                float centerY = computeSlotCenterY(v, focalY, stepPx, extraHalf);
+                float centerY = frameCenterY[v];
                 float dy = centerY - focalY;
                 float normDist = Math.min(1.4f, Math.abs(dy) / Math.max(1f, height * 0.48f));
                 float arcOffset = 0f;
@@ -2677,19 +2242,8 @@ public class RecentsCarouselView extends FrameLayout {
                         : (carouselDepthEffects
                             ? (calcSize ? Math.max(0.78f, 1.0f - normDist * 0.20f) : Math.max(0.78f, 0.95f - normDist * 0.14f))
                             : 1f);
-                float adjFactor = isSel ? 1f : getAdjacentBannerFactor(v);
-                float dSlot = Math.abs(v - scrollItemPos);
-                float left;
-                int slotH;
-                if (calcSize) {
-                    left = unfocusedLeftMargin + arcOffset;
-                    slotH = Math.round(getCalculatedBannerHeight(dSlot));
-                } else {
-                    left = isSel ? bannerHorizontalMarginPx : unfocusedLeftMargin + arcOffset;
-                    slotH = isSel ? bannerHeightPx
-                            : Math.round(unfocusedHeightPx + (unfocusedBannerHeightPx - unfocusedHeightPx) * adjFactor);
-                }
-                float h = slotH * scale;
+                float left = isSel ? bannerHorizontalMarginPx : unfocusedLeftMargin + arcOffset;
+                float h = frameSlotHeight[v] * scale;
                 float alpha = isSel ? 1f : (carouselDepthEffects ? Math.max(0.55f, 1.0f - normDist * 0.28f) : 1f);
                 reflowStarts.put(pojoId, new ReflowStart(centerY, left, h, alpha));
             }
@@ -2728,8 +2282,7 @@ public class RecentsCarouselView extends FrameLayout {
 
         boolean plainList = isPlainListMode();
         if (plainList && pendingPlainListInitialScroll) {
-            scrollItemPos = reverseOrder ? 0f : getPlainListMaxScrollItems(count, height);
-            rawScrollItemPos = unmapScrollPos(scrollItemPos, getMaxScrollItems());
+            scrollController.setImmediate(reverseOrder ? 0f : getPlainListMaxScrollItems(count, height));
             pendingPlainListInitialScroll = false;
         }
         boolean calculatedSizeMode = hasCalculatedBannerSize();
@@ -2737,24 +2290,7 @@ public class RecentsCarouselView extends FrameLayout {
             bannerView.setVisibility(View.GONE);
         }
 
-        int unfocusedLeftMargin = (carouselArc || selectedBanner) ? horizontalMarginPx : 0;
-        int unfocusedWidth = Math.max(1, width - 2 * unfocusedLeftMargin);
-        int bannerWidth = Math.max(1, width - 2 * bannerHorizontalMarginPx);
-        float focalY = height * 0.52f;
-        float arcRadius = Math.max(height * 0.95f, DrawableUtils.dpToPx(getContext(), 520f));
-        float stepPx = getSlotStepPx();
-        int selectedVisualIdx = selectedBanner ? adapterToVisualPos(selectedAdapterPos) : -1;
-        boolean bannerGrabbed = (carouselDepthEffects && selectedVisualIdx >= 0 && grabbedVisualIndex == selectedVisualIdx);
-        float bannerGrabScale = bannerGrabbed ? grabScale : 1f;
-        float grabInset = selectedBanner ? (bannerHeightPx * 0.5f * (1f - bannerGrabScale)) : 0f;
-        int baseUnfocusedH = hasAllUnfocusedBanners() ? unfocusedBannerHeightPx : unfocusedHeightPx;
-        float extraHalf = selectedBanner ? Math.max(0f, (bannerHeightPx - baseUnfocusedH) * 0.5f - grabInset) : 0f;
-        boolean reflowActive = reflowProgress < 1f && !reflowStarts.isEmpty();
-
-        int shrinkingVisualIdx = (carouselDepthEffects && selectedBanner && !calculatedSizeMode) ? adapterToVisualPos(shrinkingAdapterPos) : -1;
         float sesameFadeOut = openSesameActive ? (1f - clamp(openSesameProgress * 1.8f, 0f, 1f)) : 1f;
-        float cullMargin = calculatedSizeMode ? calculatedFullBannerHeightPx : (selectedBanner ? bannerHeightPx : unfocusedHeightPx);
-
         if (openSesameActive && sesameFadeOut <= 0f) {
             if (!sesameUnfocusedHidden) {
                 for (int i = 0; i < boundUnfocusedViews.size(); i++) {
@@ -2771,6 +2307,23 @@ public class RecentsCarouselView extends FrameLayout {
             return;
         }
 
+        float scrollPos = scrollController.getPosition();
+        float scrollSwayPx = scrollController.getSwayPx();
+        computeFrameSlots(count, height, scrollPos);
+
+        int unfocusedLeftMargin = (carouselArc || selectedBanner) ? horizontalMarginPx : 0;
+        int unfocusedWidth = Math.max(1, width - 2 * unfocusedLeftMargin);
+        int bannerWidth = Math.max(1, width - 2 * bannerHorizontalMarginPx);
+        float focalY = height * 0.52f;
+        float arcRadius = Math.max(height * 0.95f, DrawableUtils.dpToPx(getContext(), 520f));
+        int selectedVisualIdx = selectedBanner ? adapterToVisualPos(selectedAdapterPos) : -1;
+        boolean bannerGrabbed = (carouselDepthEffects && selectedVisualIdx >= 0 && grabbedVisualIndex == selectedVisualIdx);
+        float bannerGrabScale = bannerGrabbed ? grabScale : 1f;
+        boolean reflowActive = reflowProgress < 1f && !reflowStarts.isEmpty();
+
+        int shrinkingVisualIdx = (carouselDepthEffects && selectedBanner && !calculatedSizeMode) ? adapterToVisualPos(shrinkingAdapterPos) : -1;
+        float cullMargin = calculatedSizeMode ? calculatedFullBannerHeightPx : (selectedBanner ? bannerHeightPx : unfocusedHeightPx);
+
         // Track off-screen views to detach & recycle cleanly
         for (int i = boundUnfocusedViews.size() - 1; i >= 0; i--) {
             int v = boundUnfocusedViews.keyAt(i);
@@ -2780,9 +2333,7 @@ public class RecentsCarouselView extends FrameLayout {
                 recycleUnfocusedView(stale);
                 continue;
             }
-            float centerY = plainList
-                    ? computePlainListCenterY(v, count, height)
-                    : computeSlotCenterY(v, focalY, stepPx, extraHalf);
+            float centerY = frameCenterY[v];
             if (reflowActive) {
                 ReflowStart start = reflowStarts.get(adapter.getItem(visualToAdapterPos(v)).getPojoId());
                 if (start != null) {
@@ -2801,9 +2352,7 @@ public class RecentsCarouselView extends FrameLayout {
         boolean entranceActive = launchEntranceAnim && (pendingLaunchEntrance || launchEntranceProgress < 1f) && !openSesameActive;
         for (int v = 0; v < count; v++) {
             int adapterPos = visualToAdapterPos(v);
-            float targetCenterY = plainList
-                    ? computePlainListCenterY(v, count, height)
-                    : computeSlotCenterY(v, focalY, stepPx, extraHalf);
+            float targetCenterY = frameCenterY[v];
             ReflowStart reflowStart = reflowActive ? reflowStarts.get(adapter.getItem(adapterPos).getPojoId()) : null;
             float centerY = reflowStart != null
                     ? reflowStart.centerY + (targetCenterY - reflowStart.centerY) * reflowProgress
@@ -2826,32 +2375,25 @@ public class RecentsCarouselView extends FrameLayout {
             View child;
             int childLeft;
             int childWidth;
-            int childHeight;
-            float adjFactor = 0f;
+            int childHeight = frameSlotHeight[v];
+            float adjFactor = frameAdjFactor[v];
             boolean useUnfocusedBanner = false;
-            float distFromFocal = Math.abs(v - scrollItemPos);
+            float distFromFocal = Math.abs(v - scrollPos);
             if (calculatedSizeMode) {
-                adjFactor = 1f;
                 useUnfocusedBanner = true;
                 child = obtainAndBindUnfocused(v, adapterPos, true);
                 childLeft = unfocusedLeftMargin;
                 childWidth = unfocusedWidth;
-                childHeight = Math.round(getCalculatedBannerHeight(distFromFocal));
             } else if (isSelected) {
                 child = obtainAndBindBanner(adapterPos);
                 child.setVisibility(View.VISIBLE);
                 childLeft = bannerHorizontalMarginPx;
                 childWidth = bannerWidth;
-                childHeight = bannerHeightPx;
             } else {
-                adjFactor = getAdjacentBannerFactor(v);
                 useUnfocusedBanner = adjFactor > 0.02f;
                 child = obtainAndBindUnfocused(v, adapterPos, useUnfocusedBanner);
                 childLeft = unfocusedLeftMargin;
                 childWidth = unfocusedWidth;
-                childHeight = useUnfocusedBanner
-                        ? Math.round(unfocusedHeightPx + (unfocusedBannerHeightPx - unfocusedHeightPx) * adjFactor)
-                        : unfocusedHeightPx;
             }
 
             layoutChildAt(child, childLeft, Math.round(centerY - childHeight * 0.5f), childWidth, childHeight);
@@ -3038,7 +2580,7 @@ public class RecentsCarouselView extends FrameLayout {
         if (!plainList) {
             float centerSlot = selectedVisualIdx >= 0
                     ? selectedVisualIdx
-                    : clamp(scrollItemPos, 0f, Math.max(0, count - 1));
+                    : clamp(scrollController.getPosition(), 0f, Math.max(0, count - 1));
             return Math.min(5f, Math.abs(visualIdx - centerSlot));
         }
         float contentH = getPlainListContentHeight(count);
@@ -3316,9 +2858,9 @@ public class RecentsCarouselView extends FrameLayout {
                 } else if (!wantBanner && !wantLight && Boolean.TRUE.equals(view.getTag(R.id.item_app_icon))) {
                     Result<?> item = adapter.getItem(adapterPos);
                     if (item instanceof AppResult) {
-                        ((AppResult) item).display(getContext(), view, this, null, false);
+                        ((AppResult) item).display(getContext(), view, this, false);
                     } else {
-                        item.display(getContext(), view, this, null);
+                        item.display(getContext(), view, this);
                     }
                 }
                 if (view.getVisibility() != View.VISIBLE) {
@@ -3344,7 +2886,7 @@ public class RecentsCarouselView extends FrameLayout {
                 Bitmap cached = deferHeavyVisuals ? null : getResolvedUnfocusedSnapshot(appResult);
                 appResult.displayUnfocusedBanner(getContext(), convertView, cached, greyscaleSnapshots, wantLight);
             } else {
-                convertView = item.display(getContext(), null, this, null);
+                convertView = item.display(getContext(), null, this);
             }
             bound = convertView;
         } else {
@@ -3353,9 +2895,9 @@ public class RecentsCarouselView extends FrameLayout {
                     : recycledUnfocusedViews.remove(recycledUnfocusedViews.size() - 1);
             Result<?> item = adapter.getItem(adapterPos);
             if (item instanceof AppResult) {
-                bound = ((AppResult) item).display(getContext(), convertView, this, null, wantLight);
+                bound = ((AppResult) item).display(getContext(), convertView, this, wantLight);
             } else {
-                bound = item.display(getContext(), convertView, this, null);
+                bound = item.display(getContext(), convertView, this);
             }
         }
         if (bound.getParent() != this) {
@@ -3451,14 +2993,14 @@ public class RecentsCarouselView extends FrameLayout {
         return view != null && Boolean.TRUE.equals(view.getTag(R.id.unfocused_banner_icon));
     }
 
-    private float getAdjacentBannerFactor(int visualIdx) {
+    private float getAdjacentBannerFactor(int visualIdx, float scrollPos) {
         if (!hasMoreBanners()) {
             return 0f;
         }
         if (hasAllUnfocusedBanners()) {
             return 1f;
         }
-        float d = Math.abs(visualIdx - scrollItemPos);
+        float d = Math.abs(visualIdx - scrollPos);
         if (d <= 1.05f) {
             return 1f;
         }
@@ -3703,65 +3245,130 @@ public class RecentsCarouselView extends FrameLayout {
         return reverseOrder ? (count - 1 - adapterPos) : adapterPos;
     }
 
-    private float computeSlotCenterY(int visualIdx, float focalY, float stepPx, float extraHalf) {
-        if (hasCalculatedBannerSize()) {
-            return computeCalculatedSlotCenterY(visualIdx, focalY);
+    private void ensureFrameCapacity(int count) {
+        if (frameCenterY.length < count) {
+            int newCap = Math.max(count, frameCenterY.length * 2);
+            frameCenterY = new float[newCap];
+            frameSlotHeight = new int[newCap];
+            frameAdjFactor = new float[newCap];
         }
-        float distIdx = visualIdx - scrollItemPos;
-        float d = Math.abs(distIdx);
-        float t = clamp(d, 0f, 1f);
-        float eased = t * t * (3f - 2f * t);
-        float sign = distIdx >= 0f ? 1f : -1f;
-        float push = sign * extraHalf * eased;
-        if (hasMoreBanners() && !hasAllUnfocusedBanners()) {
-            float adjExtraHalf = Math.max(0f, (unfocusedBannerHeightPx - unfocusedHeightPx) * 0.5f);
-            float tAdj = clamp(d * 0.5f, 0f, 1f);
-            float easedAdj = tAdj * tAdj * (3f - 2f * tAdj);
-            push += sign * (2f * adjExtraHalf) * easedAdj;
-        }
-        float sectionPush = 0f;
-        if (shouldShowSectionSeparators()) {
-            for (int i = 0; i < sectionBoundaryVisuals.size(); i++) {
-                int b = sectionBoundaryVisuals.get(i);
-                float slotSide = visualIdx >= b ? 1f : 0f;
-                float bFrac = clamp(scrollItemPos - (b - 1f), 0f, 1f);
-                float bEased = bFrac * bFrac * (3f - 2f * bFrac);
-                sectionPush += (slotSide - bEased) * separatorGapPx;
-            }
-        }
-        return focalY + distIdx * stepPx + push + sectionPush;
     }
 
-    private float computeCalculatedSlotCenterY(int visualIdx, float focalY) {
-        int anchor = (int) Math.floor(scrollItemPos);
-        float frac = scrollItemPos - anchor;
-        float anchorH = getCalculatedBannerHeight(anchor - scrollItemPos);
-        float nextH = getCalculatedBannerHeight(anchor + 1 - scrollItemPos);
+    private void computeFrameSlots(int count, int height, float scrollPos) {
+        ensureFrameCapacity(count);
+        frameSlotCount = count;
         boolean sepAllowed = shouldShowSectionSeparators();
-        float anchorSep = (sepAllowed && isSectionBoundaryVisual(anchor + 1)) ? separatorGapPx : 0f;
-        float anchorSpan = itemGapPx + anchorSep + 0.5f * (anchorH + nextH);
-        float curY = focalY - frac * anchorSpan;
-        if (visualIdx == anchor) {
-            return curY;
+        int boundaryCount = sepAllowed ? sectionBoundaryVisuals.size() : 0;
+
+        if (isPlainListMode()) {
+            float contentH = getPlainListContentHeight(count);
+            float baseTopY = (contentH <= height && !reverseOrder) ? (height - contentH) : 0f;
+            float curTop = baseTopY - scrollPos * unfocusedHeightPx;
+            int nextBoundaryIdx = 0;
+            for (int v = 0; v < count; v++) {
+                if (nextBoundaryIdx < boundaryCount && sectionBoundaryVisuals.get(nextBoundaryIdx) == v) {
+                    curTop += separatorGapPx;
+                    nextBoundaryIdx++;
+                }
+                frameCenterY[v] = curTop + unfocusedHeightPx * 0.5f;
+                frameSlotHeight[v] = unfocusedHeightPx;
+                frameAdjFactor[v] = 0f;
+                curTop += unfocusedHeightPx;
+            }
+            return;
         }
-        if (visualIdx > anchor) {
+
+        float focalY = height * 0.52f;
+        if (hasCalculatedBannerSize()) {
+            for (int v = 0; v < count; v++) {
+                frameAdjFactor[v] = 1f;
+                frameSlotHeight[v] = Math.round(getCalculatedBannerHeight(v - scrollPos));
+            }
+            int anchor = (int) Math.floor(scrollPos);
+            float frac = scrollPos - anchor;
+            float anchorH = getCalculatedBannerHeight(anchor - scrollPos);
+            float nextH = getCalculatedBannerHeight(anchor + 1 - scrollPos);
+            float anchorSep = (sepAllowed && isSectionBoundaryVisual(anchor + 1)) ? separatorGapPx : 0f;
+            float anchorSpan = itemGapPx + anchorSep + 0.5f * (anchorH + nextH);
+            float anchorY = focalY - frac * anchorSpan;
+            if (anchor >= 0 && anchor < count) {
+                frameCenterY[anchor] = anchorY;
+            }
+
+            float curY = anchorY;
             float prevH = anchorH;
-            for (int k = anchor; k < visualIdx; k++) {
-                float kNextH = getCalculatedBannerHeight(k + 1 - scrollItemPos);
+            for (int k = anchor; k < count - 1; k++) {
+                float kNextH = getCalculatedBannerHeight((k + 1) - scrollPos);
                 float sep = (sepAllowed && isSectionBoundaryVisual(k + 1)) ? separatorGapPx : 0f;
                 curY += itemGapPx + sep + 0.5f * (prevH + kNextH);
+                if (k + 1 >= 0) {
+                    frameCenterY[k + 1] = curY;
+                }
                 prevH = kNextH;
             }
-            return curY;
-        } else {
-            float prevH = anchorH;
-            for (int k = anchor; k > visualIdx; k--) {
-                float kPrevH = getCalculatedBannerHeight(k - 1 - scrollItemPos);
+
+            curY = anchorY;
+            prevH = anchorH;
+            for (int k = anchor; k > 0; k--) {
+                float kPrevH = getCalculatedBannerHeight((k - 1) - scrollPos);
                 float sep = (sepAllowed && isSectionBoundaryVisual(k)) ? separatorGapPx : 0f;
                 curY -= itemGapPx + sep + 0.5f * (prevH + kPrevH);
+                if (k - 1 < count) {
+                    frameCenterY[k - 1] = curY;
+                }
                 prevH = kPrevH;
             }
-            return curY;
+            return;
+        }
+
+        float stepPx = getSlotStepPx();
+        int selectedVisualIdx = selectedBanner ? adapterToVisualPos(selectedAdapterPos) : -1;
+        boolean bannerGrabbed = (carouselDepthEffects && selectedVisualIdx >= 0 && grabbedVisualIndex == selectedVisualIdx);
+        float bannerScale = bannerGrabbed ? grabScale : 1f;
+        float grabInset = selectedBanner ? (bannerHeightPx * 0.5f * (1f - bannerScale)) : 0f;
+        int baseUnfocusedH = hasAllUnfocusedBanners() ? unfocusedBannerHeightPx : unfocusedHeightPx;
+        float extraHalf = selectedBanner ? Math.max(0f, (bannerHeightPx - baseUnfocusedH) * 0.5f - grabInset) : 0f;
+        float adjExtraHalf = (hasMoreBanners() && !hasAllUnfocusedBanners())
+                ? Math.max(0f, (unfocusedBannerHeightPx - unfocusedHeightPx) * 0.5f)
+                : 0f;
+
+        float runningSep = 0f;
+        for (int i = 0; i < boundaryCount; i++) {
+            int b = sectionBoundaryVisuals.get(i);
+            float bFrac = clamp(scrollPos - (b - 1f), 0f, 1f);
+            float bEased = bFrac * bFrac * (3f - 2f * bFrac);
+            runningSep -= bEased * separatorGapPx;
+        }
+
+        int nextBoundaryIdx = 0;
+        for (int v = 0; v < count; v++) {
+            if (nextBoundaryIdx < boundaryCount && sectionBoundaryVisuals.get(nextBoundaryIdx) == v) {
+                runningSep += separatorGapPx;
+                nextBoundaryIdx++;
+            }
+            float distIdx = v - scrollPos;
+            float d = Math.abs(distIdx);
+            float t = clamp(d, 0f, 1f);
+            float eased = t * t * (3f - 2f * t);
+            float sign = distIdx >= 0f ? 1f : -1f;
+            float push = sign * extraHalf * eased;
+            if (adjExtraHalf > 0f) {
+                float tAdj = clamp(d * 0.5f, 0f, 1f);
+                float easedAdj = tAdj * tAdj * (3f - 2f * tAdj);
+                push += sign * (2f * adjExtraHalf) * easedAdj;
+            }
+            frameCenterY[v] = focalY + distIdx * stepPx + push + runningSep;
+
+            boolean isSel = selectedBanner && (v == selectedVisualIdx);
+            float adj = isSel ? 1f : getAdjacentBannerFactor(v, scrollPos);
+            frameAdjFactor[v] = adj;
+            if (isSel) {
+                frameSlotHeight[v] = bannerHeightPx;
+            } else if (adj > 0.02f) {
+                frameSlotHeight[v] = Math.round(unfocusedHeightPx + (unfocusedBannerHeightPx - unfocusedHeightPx) * adj);
+            } else {
+                frameSlotHeight[v] = unfocusedHeightPx;
+            }
         }
     }
 
@@ -3779,15 +3386,7 @@ public class RecentsCarouselView extends FrameLayout {
         float thumbHeight = computeScrollbarThumbHeight(trackHeight, count);
         float usable = Math.max(1f, trackHeight - thumbHeight);
         float frac = clamp((y - trackTop - thumbHeight * 0.5f) / usable, 0f, 1f);
-        float oldPos = scrollItemPos;
-        float newPos = frac * maxScroll;
-        scrollItemPos = newPos;
-        rawScrollItemPos = unmapScrollPos(newPos, maxScroll);
-        updateWheelSpeed(oldPos, newPos);
-        thumbnailsSuppressed = isWheelMovingFast();
-        scheduleThumbnailStabilize();
-        updateAutoSelectionFromScroll(playHaptic && isSnapScrollEnabled());
-        layoutCarousel();
+        scrollController.scrubToFraction(frac, playHaptic);
         invalidate();
     }
 
@@ -3947,15 +3546,10 @@ public class RecentsCarouselView extends FrameLayout {
         int height = getHeight();
         if (shouldShowSectionSeparators() && !openSesameActive && width > 0 && height > 0
                 && visualGroups.length == count) {
-            boolean plainList = isPlainListMode();
+            if (frameSlotCount != count) {
+                computeFrameSlots(count, height, scrollController.getPosition());
+            }
             float focalY = height * 0.52f;
-            float stepPx = getSlotStepPx();
-            int selectedVisualIdx = selectedBanner ? adapterToVisualPos(selectedAdapterPos) : -1;
-            boolean bannerGrabbed = (carouselDepthEffects && selectedVisualIdx >= 0 && grabbedVisualIndex == selectedVisualIdx);
-            float bannerGrabScale = bannerGrabbed ? grabScale : 1f;
-            float grabInset = selectedBanner ? (bannerHeightPx * 0.5f * (1f - bannerGrabScale)) : 0f;
-            int baseUnfocusedH = hasAllUnfocusedBanners() ? unfocusedBannerHeightPx : unfocusedHeightPx;
-            float extraHalf = selectedBanner ? Math.max(0f, (bannerHeightPx - baseUnfocusedH) * 0.5f - grabInset) : 0f;
             float marginH = (carouselArc || selectedBanner) ? horizontalMarginPx : 0f;
             float lineLeft = marginH + separatorLineInsetPx;
             float lineRight = width - marginH - separatorLineInsetPx;
@@ -3966,20 +3560,10 @@ public class RecentsCarouselView extends FrameLayout {
                     continue;
                 }
                 int prevV = b - 1;
-                float prevCenterY = plainList
-                        ? computePlainListCenterY(prevV, count, height)
-                        : computeSlotCenterY(prevV, focalY, stepPx, extraHalf);
-                float currCenterY = plainList
-                        ? computePlainListCenterY(b, count, height)
-                        : computeSlotCenterY(b, focalY, stepPx, extraHalf);
-                int prevH = hasCalculatedBannerSize()
-                        ? Math.round(getCalculatedBannerHeight(prevV - scrollItemPos))
-                        : ((selectedBanner && prevV == selectedVisualIdx) ? bannerHeightPx
-                            : Math.round(unfocusedHeightPx + (unfocusedBannerHeightPx - unfocusedHeightPx) * getAdjacentBannerFactor(prevV)));
-                int currH = hasCalculatedBannerSize()
-                        ? Math.round(getCalculatedBannerHeight(b - scrollItemPos))
-                        : ((selectedBanner && b == selectedVisualIdx) ? bannerHeightPx
-                            : Math.round(unfocusedHeightPx + (unfocusedBannerHeightPx - unfocusedHeightPx) * getAdjacentBannerFactor(b)));
+                float prevCenterY = frameCenterY[prevV];
+                float currCenterY = frameCenterY[b];
+                int prevH = frameSlotHeight[prevV];
+                int currH = frameSlotHeight[b];
                 float prevBottom = prevCenterY + prevH * 0.5f;
                 float currTop = currCenterY - currH * 0.5f;
                 float sepY = (prevBottom + currTop) * 0.5f;
@@ -4045,12 +3629,13 @@ public class RecentsCarouselView extends FrameLayout {
         float trackBottom = Math.max(trackTop + 1f, height - scrollbarPaddingVPx);
         float trackHeight = trackBottom - trackTop;
         float baseThumbH = computeScrollbarThumbHeight(trackHeight, count);
-        float norm = clamp(scrollItemPos / maxScroll, 0f, 1f);
+        float scrollPos = scrollController.getPosition();
+        float norm = clamp(scrollPos / maxScroll, 0f, 1f);
         float overscroll = 0f;
-        if (scrollItemPos < 0f) {
-            overscroll = Math.min(0.45f, -scrollItemPos * 0.25f);
-        } else if (scrollItemPos > maxScroll) {
-            overscroll = Math.min(0.45f, (scrollItemPos - maxScroll) * 0.25f);
+        if (scrollPos < 0f) {
+            overscroll = Math.min(0.45f, -scrollPos * 0.25f);
+        } else if (scrollPos > maxScroll) {
+            overscroll = Math.min(0.45f, (scrollPos - maxScroll) * 0.25f);
         }
         float thumbH = Math.max(scrollbarMinThumbPx * 0.6f, baseThumbH * (1f - overscroll));
         float thumbTop = trackTop + norm * (trackHeight - thumbH);
@@ -4072,15 +3657,10 @@ public class RecentsCarouselView extends FrameLayout {
         if (openSesameActive) {
             return;
         }
-        removeCallbacks(flingTick);
+        scrollController.stopMotion();
         removeCallbacks(stabilizeThumbnailsRunnable);
         removeCallbacks(deferredVisualsRunnable);
         removeCallbacks(longPressRunnable);
-        if (!scrollScroller.isFinished()) {
-            scrollScroller.abortAnimation();
-        }
-        cancelAnimator(scrollAnimator);
-        cancelAnimator(swayAnimator);
         cancelAnimator(horizontalAnimator);
         cancelAnimator(grabAnimator);
         cancelAnimator(openSesameAnimator);
@@ -4125,7 +3705,7 @@ public class RecentsCarouselView extends FrameLayout {
         }
         thumbnailsSuppressed = false;
         deferHeavyVisuals = false;
-        lastSesameSat = -1f;
+        lastSesameSatBucket = -1;
         lastSesameOutlineRadius = -1f;
         sesameUnfocusedHidden = false;
         sesameBannerBaseElevationPx = DrawableUtils.dpToPx(getContext(), 6f);
@@ -4242,83 +3822,23 @@ public class RecentsCarouselView extends FrameLayout {
 
         if (holder.snapshotView != null && greyscaleSnapshots && holder.snapshotView.getVisibility() == View.VISIBLE) {
             float sat = clamp((p - 0.1f) * 1.4f, 0f, 1f);
-            if (sat <= 0.001f) {
-                if (lastSesameSat != 0f) {
-                    lastSesameSat = 0f;
+            int satBucket = Math.round(sat * SESAME_SAT_STEPS);
+            if (satBucket <= 0) {
+                if (lastSesameSatBucket != 0) {
+                    lastSesameSatBucket = 0;
                     holder.snapshotView.setColorFilter(AppResult.getGreyscaleColorFilter());
                 }
-            } else if (sat >= 0.999f) {
-                if (lastSesameSat < 1f) {
-                    lastSesameSat = 1f;
+            } else if (satBucket >= SESAME_SAT_STEPS) {
+                if (lastSesameSatBucket < SESAME_SAT_STEPS) {
+                    lastSesameSatBucket = SESAME_SAT_STEPS;
                     holder.snapshotView.setColorFilter(null);
                 }
-            } else if (Math.abs(sat - lastSesameSat) >= 0.02f) {
-                lastSesameSat = sat;
-                sesameSatMatrix.setSaturation(sat);
-                holder.snapshotView.setColorFilter(new ColorMatrixColorFilter(sesameSatMatrix));
+            } else if (satBucket != lastSesameSatBucket) {
+                lastSesameSatBucket = satBucket;
+                holder.snapshotView.setColorFilter(SESAME_SAT_FILTERS[satBucket]);
             }
         }
         applyBannerThumbnailParallax(lastBannerParallaxDy * (1f - p), lastBannerParallaxTx * (1f - p));
-    }
-
-    private float applyWheelDetent(float rawPos, float maxScroll) {
-        if (rawPos < 0f || rawPos > maxScroll) {
-            return tiltSwayOvershoot ? mapOverscroll(rawPos, maxScroll) : clamp(rawPos, 0f, maxScroll);
-        }
-        if (!isSnapScrollEnabled()) {
-            return rawPos;
-        }
-        float base = (float) Math.floor(rawPos);
-        float frac = rawPos - base;
-        return base + frac - WHEEL_DETENT_AMP * (float) Math.sin(2.0 * Math.PI * frac);
-    }
-
-    private float unmapScrollPos(float pos, float maxScroll) {
-        if (pos < 0f || pos > maxScroll) {
-            return tiltSwayOvershoot ? unmapOverscroll(pos, maxScroll) : clamp(pos, 0f, maxScroll);
-        }
-        if (!isSnapScrollEnabled()) {
-            return pos;
-        }
-        float base = (float) Math.floor(pos);
-        float target = pos - base;
-        float x = target;
-        double twoPi = 2.0 * Math.PI;
-        for (int i = 0; i < 4; i++) {
-            double fx = x - WHEEL_DETENT_AMP * Math.sin(twoPi * x) - target;
-            double dfx = 1.0 - twoPi * WHEEL_DETENT_AMP * Math.cos(twoPi * x);
-            x = clamp((float) (x - fx / Math.max(0.1, dfx)), 0f, 1f);
-        }
-        return base + x;
-    }
-
-    private static float mapOverscroll(float rawPos, float maxScroll) {
-        if (rawPos < 0f) {
-            return -rubberBand(-rawPos, EDGE_OVERSCROLL_RANGE_ITEMS);
-        }
-        if (rawPos > maxScroll) {
-            return maxScroll + rubberBand(rawPos - maxScroll, EDGE_OVERSCROLL_RANGE_ITEMS);
-        }
-        return rawPos;
-    }
-
-    private static float mapMomentumOvershoot(float edge, float rawOvershoot) {
-        if (rawOvershoot < 0f) {
-            return edge - rubberBand(-rawOvershoot, MOMENTUM_OVERSHOOT_MAX_ITEMS);
-        }
-        return edge + rubberBand(rawOvershoot, MOMENTUM_OVERSHOOT_MAX_ITEMS);
-    }
-
-    private static float unmapOverscroll(float mappedPos, float maxScroll) {
-        if (mappedPos < 0f) {
-            float d = Math.min(EDGE_OVERSCROLL_RANGE_ITEMS * 0.92f, -mappedPos);
-            return -(d * EDGE_OVERSCROLL_RANGE_ITEMS) / Math.max(0.05f, EDGE_OVERSCROLL_RANGE_ITEMS - d);
-        }
-        if (mappedPos > maxScroll) {
-            float d = Math.min(EDGE_OVERSCROLL_RANGE_ITEMS * 0.92f, mappedPos - maxScroll);
-            return maxScroll + (d * EDGE_OVERSCROLL_RANGE_ITEMS) / Math.max(0.05f, EDGE_OVERSCROLL_RANGE_ITEMS - d);
-        }
-        return mappedPos;
     }
 
     private static float rubberBand(float distance, float range) {

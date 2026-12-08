@@ -43,7 +43,6 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
-import androidx.fragment.app.DialogFragment;
 import androidx.preference.PreferenceManager;
 
 import java.lang.ref.WeakReference;
@@ -1372,22 +1371,6 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
      */
 
     @Override
-    public void temporarilyDisableTranscriptMode() {
-    }
-
-    @Override
-    public void updateTranscriptMode(int transcriptMode) {
-    }
-
-    @Override
-    public void beforeListChange() {
-    }
-
-    @Override
-    public void afterListChange() {
-    }
-
-    @Override
     public void launchOccurred() {
         resetRecentsPressState();
     }
@@ -1400,14 +1383,5 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         dismissPopup();
         mPopup = popup;
         popup.setOnDismissListener(() -> MainActivity.this.mPopup = null);
-    }
-
-    @Override
-    public void showDialog(@NonNull DialogFragment dialog) {
-        if (dialog instanceof CustomIconDialog) {
-            // force icon reload by searching again once the dialog is closed
-            ((CustomIconDialog) dialog).setOnDismissListener(dlg -> updateSearchRecords());
-        }
-        dialog.show(getSupportFragmentManager(), "dialog");
     }
 }

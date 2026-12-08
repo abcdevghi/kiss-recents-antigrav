@@ -7,11 +7,8 @@ import android.content.Context;
 import android.content.Intent;
 
 import fr.neamar.kiss.KissApplication;
-import fr.neamar.kiss.utils.Log;
 
 public class LocaleChangedReceiver extends BroadcastReceiver {
-
-    private static final String TAG = LocaleChangedReceiver.class.getSimpleName();
 
     @Override
     public void onReceive(Context ctx, Intent intent) {

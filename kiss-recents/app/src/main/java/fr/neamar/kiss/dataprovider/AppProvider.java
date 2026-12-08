@@ -1,26 +1,18 @@
 package fr.neamar.kiss.dataprovider;
 
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.LauncherApps;
 import android.os.Build;
 
 import androidx.core.content.ContextCompat;
-import androidx.preference.PreferenceManager;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 
-import fr.neamar.kiss.KissApplication;
 import fr.neamar.kiss.broadcast.PackageAddedRemovedHandler;
 import fr.neamar.kiss.loader.LoadAppPojos;
-import fr.neamar.kiss.normalizer.StringNormalizer;
 import fr.neamar.kiss.pojo.AppPojo;
-import fr.neamar.kiss.searcher.Searcher;
 import fr.neamar.kiss.utils.UserHandle;
-import fr.neamar.kiss.utils.fuzzy.FuzzyScore;
-import fr.neamar.kiss.utils.fuzzy.MatchInfo;
 
 public class AppProvider extends Provider<AppPojo> {
 
@@ -91,66 +83,11 @@ public class AppProvider extends Provider<AppPojo> {
         this.initialize(new LoadAppPojos(this));
     }
 
-    /**
-     * @param query    The string to search for
-     * @param searcher The receiver of results
-     */
-
-    @Override
-    public void requestResults(String query, Searcher searcher) {
-        StringNormalizer.Result queryNormalized = StringNormalizer.normalizeWithResult(query, false);
-        if (queryNormalized.codePoints.length == 0) {
-            return;
-        }
-
-        FuzzyScore fuzzyScore = new FuzzyScore(queryNormalized.codePoints, false);
-
-        Set<String> excludedFavoriteIds = KissApplication.getApplication(this).getDataHandler().getExcludedFavorites();
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
-
-        for (AppPojo pojo : getPojos()) {
-            // exclude apps from results
-            if (pojo.isExcluded() && !prefs.getBoolean("enable-excluded-apps", false)) {
-                continue;
-            }
-            // exclude favorites from results
-            if (excludedFavoriteIds.contains(pojo.getFavoriteId())) {
-                continue;
-            }
-
-            MatchInfo matchInfo = fuzzyScore.match(pojo.normalizedName.codePoints);
-            boolean match = pojo.updateMatchingRelevance(matchInfo, false);
-
-            // check relevance for tags
-            if (pojo.getNormalizedTags() != null) {
-                matchInfo = fuzzyScore.match(pojo.getNormalizedTags().codePoints);
-                match = pojo.updateMatchingRelevance(matchInfo, match);
-            }
-
-            if (match && !searcher.addResult(pojo)) {
-                return;
-            }
-        }
-    }
-
     public List<AppPojo> getAllApps() {
         List<AppPojo> pojos = getPojos();
         List<AppPojo> records = new ArrayList<>(pojos.size());
 
         for (AppPojo pojo : pojos) {
-            pojo.relevance = 0;
-            records.add(pojo);
-        }
-        return records;
-    }
-
-    public List<AppPojo> getAllAppsWithoutExcluded() {
-        List<AppPojo> pojos = getPojos();
-        List<AppPojo> records = new ArrayList<>(pojos.size());
-
-        for (AppPojo pojo : pojos) {
-            if (pojo.isExcluded()) continue;
-
             pojo.relevance = 0;
             records.add(pojo);
         }

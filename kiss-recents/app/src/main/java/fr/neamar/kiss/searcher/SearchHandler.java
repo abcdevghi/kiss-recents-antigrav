@@ -97,14 +97,4 @@ public class SearchHandler {
         }
         throw new UnsupportedOperationException();
     }
-
-    @Nullable
-    public Searcher.Type getLastSearchType() {
-        return lastSearchType;
-    }
-
-    @Nullable
-    public String getLastSearchQuery() {
-        return lastSearchQuery;
-    }
 }

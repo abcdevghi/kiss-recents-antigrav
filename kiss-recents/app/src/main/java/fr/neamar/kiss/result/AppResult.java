@@ -51,7 +51,6 @@ import fr.neamar.kiss.KissApplication;
 import fr.neamar.kiss.R;
 import fr.neamar.kiss.UIColors;
 import fr.neamar.kiss.adapter.RecordAdapter;
-import fr.neamar.kiss.icons.IconPack;
 import fr.neamar.kiss.pojo.AppPojo;
 import fr.neamar.kiss.searcher.HistorySearcher;
 import fr.neamar.kiss.ui.ListPopup;
@@ -61,7 +60,6 @@ import fr.neamar.kiss.utils.Log;
 import fr.neamar.kiss.utils.PackageManagerUtils;
 import fr.neamar.kiss.utils.RecentsBridgeClient;
 import fr.neamar.kiss.utils.Utilities;
-import fr.neamar.kiss.utils.fuzzy.FuzzyScore;
 
 public class AppResult extends ResultWithTags<AppPojo> {
 
@@ -140,66 +138,78 @@ public class AppResult extends ResultWithTags<AppPojo> {
         super(pojo);
     }
 
-    @NonNull
-    @Override
-    public View display(final Context context, View view, @NonNull ViewGroup parent, FuzzyScore fuzzyScore) {
-        return display(context, view, parent, fuzzyScore, false);
+    private static final class RowViewHolder {
+        final TextView appName;
+        final TextView tagsView;
+        final ImageView appIcon;
+        final View notificationDot;
+
+        RowViewHolder(@NonNull View root) {
+            appName = root.findViewById(R.id.item_app_name);
+            tagsView = root.findViewById(R.id.item_app_tag);
+            appIcon = root.findViewById(R.id.item_app_icon);
+            notificationDot = root.findViewById(R.id.item_notification_dot);
+        }
+    }
+
+    private static RowViewHolder obtainRowHolder(@NonNull View root) {
+        Object tag = root.getTag(R.id.item_app_name);
+        if (tag instanceof RowViewHolder) {
+            return (RowViewHolder) tag;
+        }
+        RowViewHolder holder = new RowViewHolder(root);
+        root.setTag(R.id.item_app_name, holder);
+        return holder;
     }
 
     @NonNull
-    public View display(final Context context, View view, @NonNull ViewGroup parent, FuzzyScore fuzzyScore,
+    @Override
+    public View display(final Context context, View view, @NonNull ViewGroup parent) {
+        return display(context, view, parent, false);
+    }
+
+    @NonNull
+    public View display(final Context context, View view, @NonNull ViewGroup parent,
                         boolean skipHeavyVisuals) {
         if (view == null) {
             view = inflateFromId(context, R.layout.item_app, parent);
         }
+        RowViewHolder holder = obtainRowHolder(view);
 
-        TextView appName = view.findViewById(R.id.item_app_name);
+        holder.appName.setText(pojo.getName());
 
-        displayHighlighted(pojo.normalizedName, pojo.getName(), fuzzyScore, appName, context);
-
-        TextView tagsView = view.findViewById(R.id.item_app_tag);
-        displayTags(context, fuzzyScore, tagsView);
+        displayTags(context, holder.tagsView);
         if (KeepAlive.isKept(context, pojo.packageName)) {
-            boolean hasRamText = tagsView.getVisibility() == View.VISIBLE && tagsView.getText().length() > 0;
+            boolean hasRamText = holder.tagsView.getVisibility() == View.VISIBLE && holder.tagsView.getText().length() > 0;
             if (!hasRamText) {
-                tagsView.setText("");
+                holder.tagsView.setText("");
             }
-            applyKeepHeartDrawable(context, tagsView, hasRamText);
-            tagsView.setVisibility(View.VISIBLE);
+            applyKeepHeartDrawable(context, holder.tagsView, hasRamText);
+            holder.tagsView.setVisibility(View.VISIBLE);
         } else {
-            tagsView.setCompoundDrawablesRelative(null, null, null, null);
+            holder.tagsView.setCompoundDrawablesRelative(null, null, null, null);
         }
 
-        final ImageView appIcon = view.findViewById(R.id.item_app_icon);
         if (!isHideIcons(context)) {
             if (!skipHeavyVisuals || isDrawableCached()) {
-                this.setAsyncDrawable(appIcon);
+                this.setAsyncDrawable(holder.appIcon);
                 view.setTag(R.id.item_app_icon, null);
             } else {
-                this.cancelAsyncDrawable(appIcon);
-                appIcon.setImageDrawable(null);
+                this.cancelAsyncDrawable(holder.appIcon);
+                holder.appIcon.setImageDrawable(null);
                 view.setTag(R.id.item_app_icon, Boolean.TRUE);
             }
         } else {
-            this.cancelAsyncDrawable(appIcon);
-            appIcon.setImageDrawable(null);
+            this.cancelAsyncDrawable(holder.appIcon);
+            holder.appIcon.setImageDrawable(null);
             view.setTag(R.id.item_app_icon, null);
         }
 
-        displayNotificationDot(context, view, false);
+        if (holder.notificationDot.getVisibility() != View.GONE) {
+            holder.notificationDot.setVisibility(View.GONE);
+        }
 
         return view;
-    }
-
-    @Override
-    public void inflateFavorite(@NonNull Context context, @NonNull View favoriteView) {
-        super.inflateFavorite(context, favoriteView);
-        displayNotificationDot(context, favoriteView, true);
-    }
-
-    private void displayNotificationDot(Context context, View view, boolean isFavorite) {
-        // Notification dots are not supported: there is no notification listener in this app
-        view.findViewById(R.id.item_notification_dot).setVisibility(View.GONE);
     }
 
     public static boolean isProtectedSystemPackage(String packageName) {
@@ -731,9 +741,6 @@ public class AppResult extends ResultWithTags<AppPojo> {
             return v;
         }
         View potentialIcon = v.findViewById(R.id.item_app_icon);
-        if (potentialIcon == null) {
-            potentialIcon = v.findViewById(R.id.favorite);
-        }
         return potentialIcon != null ? potentialIcon : v;
     }
 
@@ -915,8 +922,7 @@ public class AppResult extends ResultWithTags<AppPojo> {
     }
 
     @Nullable
-    @Override
-    protected Rect getViewBounds(@Nullable View view) {
+    private Rect getViewBounds(@Nullable View view) {
         if (view == null) {
             return null;
         }
@@ -932,20 +938,5 @@ public class AppResult extends ResultWithTags<AppPojo> {
 
     public ComponentName getClassName() {
         return pojo.getComponent();
-    }
-
-    @Override
-    protected boolean isAllowedAsFavorite() {
-        return !pojo.isTaskOnly;
-    }
-
-    @Override
-    protected boolean canRemoveFromHistory(Context context) {
-        return !pojo.isTaskOnly;
-    }
-
-    @Override
-    protected boolean canHaveCustomIcon(Context context, IconPack iconPack) {
-        return !pojo.isTaskOnly;
     }
 }

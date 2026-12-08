@@ -52,7 +52,6 @@ public class PackageAddedRemovedHandler extends BroadcastReceiver {
             }
         }
 
-        KissApplication.getMimeTypeCache(ctx).clearCache();
 
         if (Intent.ACTION_PACKAGE_REMOVED.equals(action)) {
             if (!replacing) {
@@ -92,7 +91,6 @@ public class PackageAddedRemovedHandler extends BroadcastReceiver {
         }
         String activityName = activities.get(0).getName();
 
-        String id = user.addUserSuffixToString("app://" + packageName + "/" + activityName, '/');
         String componentName = AppPojo.getComponentName(packageName, activityName, user);
         String oldComponentName = getReplacedKey(DBHelper.getCustomAppNames(ctx).keySet(), componentName, 0, '#');
         if (oldComponentName != null) {

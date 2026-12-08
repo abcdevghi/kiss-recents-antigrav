@@ -147,7 +147,7 @@ public abstract class Searcher extends AsyncTask<Void, Result<?>, Void> {
                 }
             }
 
-            displayResults = () -> activity.adapter.updateWithPojos(activity, pojos, isRefresh, query);
+            displayResults = () -> activity.adapter.updateWithPojos(pojos);
         }
         if (isRefresh) {
             // Refreshes happen in the background, e.g. when an app is updated: don't disturb a result being pressed

@@ -4,14 +4,10 @@ import static fr.neamar.kiss.dataprovider.ProviderName.APPS;
 
 import android.app.KeyguardManager;
 import android.content.*;
-import android.content.pm.LauncherApps;
-import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.UserManager;
 import android.text.TextUtils;
-import android.util.Pair;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -30,7 +26,6 @@ import fr.neamar.kiss.db.ValuedHistoryRecord;
 import fr.neamar.kiss.pojo.AppPojo;
 import fr.neamar.kiss.pojo.NameComparator;
 import fr.neamar.kiss.pojo.Pojo;
-import fr.neamar.kiss.searcher.SearchHandler;
 import fr.neamar.kiss.searcher.Searcher;
 import fr.neamar.kiss.utils.Log;
 import fr.neamar.kiss.utils.PackageManagerUtils;
@@ -295,44 +290,6 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
     }
 
     /**
-     * Get records for this query.
-     *
-     * @param query    query to run
-     * @param searcher the searcher currently running
-     */
-    public void requestResults(String query, Searcher searcher) {
-        for (ProviderEntry entry : this.providers.values()) {
-            if (searcher.isCancelled())
-                break;
-            if (entry.provider == null)
-                continue;
-            // Retrieve results for query:
-            entry.provider.requestResults(query, searcher);
-        }
-    }
-
-    /**
-     * Get records for this query.
-     *
-     * @param searcher the searcher currently running
-     */
-    public void requestAllRecords(Searcher searcher) {
-        List<Pojo> collectedPojos = new ArrayList<>();
-        for (ProviderEntry entry : this.providers.values()) {
-            if (searcher.isCancelled())
-                break;
-            if (entry.provider == null)
-                continue;
-
-            List<? extends Pojo> pojos = entry.provider.getPojos();
-            if (pojos != null) {
-                collectedPojos.addAll(pojos);
-            }
-        }
-        searcher.addResults(collectedPojos);
-    }
-
-    /**
      * Return previously selected items.<br />
      * May return null if no items were ever selected (app first use)<br />
      * May return an empty set if the providers are not done building records,
@@ -455,54 +412,11 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
         }
     }
 
-    /**
-     * Get ids of favorites that should be excluded from apps/shortcuts
-     *
-     * @return set of favorite ids
-     */
-    @NonNull
-    public Set<String> getExcludedFavorites() {
-        Set<String> excludedFavorites = new HashSet<>();
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        if (prefs.getBoolean("exclude-favorites-apps", false)) {
-            excludedFavorites.addAll(getFavoriteIds());
-        }
-        return excludedFavorites;
-    }
-
-    /**
-     * Settings screens and menus keep the app they were opened with, which a reload may have replaced since:
-     * apply the change to the app currently loaded.
-     */
-    public void updateApp(@NonNull AppPojo app, @NonNull Consumer<AppPojo> update) {
-        Pojo current = getPojo(app.id);
-        if (current instanceof AppPojo) {
-            update.accept((AppPojo) current);
-        }
-    }
-
-    public void addToExcludedFromHistory(AppPojo app) {
-        Set<String> excluded = getExcludedFromHistory();
-        excluded.add(app.id);
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps-from-history", excluded).apply();
-        updateApp(app, a -> a.setExcludedFromHistory(true));
-    }
-
-    public void removeFromExcludedFromHistory(AppPojo app) {
-        Set<String> excluded = getExcludedFromHistory();
-        excluded.remove(app.id);
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps-from-history", excluded).apply();
-        updateApp(app, a -> a.setExcludedFromHistory(false));
-    }
-
     public void addToExcluded(AppPojo app) {
         Set<String> excluded = getExcluded();
         excluded.add(app.getComponentName());
         PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", excluded).apply();
         updateApp(app, a -> a.setExcluded(true));
-
-        // Ensure it's removed from favorites too
-        removeFromFavorites(app.id);
     }
 
     public void removeFromExcluded(AppPojo app) {
@@ -542,6 +456,17 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
     }
 
     /**
+     * Settings screens and menus keep the app they were opened with, which a reload may have replaced since:
+     * apply the change to the app currently loaded.
+     */
+    public void updateApp(@NonNull AppPojo app, @NonNull Consumer<AppPojo> update) {
+        Pojo current = getPojo(app.id);
+        if (current instanceof AppPojo) {
+            update.accept((AppPojo) current);
+        }
+    }
+
+    /**
      * Return all applications (including excluded)
      *
      * @return pojos for all applications
@@ -550,17 +475,6 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
     public List<AppPojo> getApplications() {
         AppProvider appProvider = getAppProvider();
         return appProvider != null ? appProvider.getAllApps() : null;
-    }
-
-    /**
-     * Return all applications
-     *
-     * @return pojos for all applications
-     */
-    @Nullable
-    public List<AppPojo> getApplicationsWithoutExcluded() {
-        AppProvider appProvider = getAppProvider();
-        return appProvider != null ? appProvider.getAllAppsWithoutExcluded() : null;
     }
 
     @Nullable
@@ -579,131 +493,6 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
     @Nullable
     public AppProvider getAppProvider() {
         return (AppProvider) getProvider(APPS);
-    }
-
-    /**
-     * @return list with favorite ids
-     */
-    private List<String> getFavoriteIds() {
-        String favoriteIds = PreferenceManager.getDefaultSharedPreferences(this.context).
-                getString("favorite-apps-list", "");
-        return new ArrayList<>(Arrays.asList(favoriteIds.split(";")));
-    }
-
-    /**
-     * This method is used to set favorite ids
-     */
-    private void setFavoriteIds(List<String> favoriteIds) {
-        String favoriteIdsString = TextUtils.join(";", favoriteIds);
-        PreferenceManager.getDefaultSharedPreferences(context).edit()
-                .putString("favorite-apps-list", favoriteIdsString + ";").apply();
-
-        boolean excludedApps = PreferenceManager.getDefaultSharedPreferences(context).
-                getBoolean("exclude-favorites-apps", false);
-        if (excludedApps) {
-            reload(APPS);
-        }
-        refreshFavorites();
-    }
-
-    /**
-     * Return most used items.<br />
-     * May return null if no items were ever selected (app first use)
-     *
-     * @return favorites' pojo
-     */
-    public List<Pojo> getFavorites() {
-        List<String> favoriteIds = getFavoriteIds();
-        List<Pojo> favorites = new ArrayList<>(favoriteIds.size());
-        // Find associated items
-        for (int i = 0; i < favoriteIds.size(); i++) {
-            Pojo pojo = getPojo(favoriteIds.get(i));
-            if (pojo != null) {
-                favorites.add(pojo);
-            }
-        }
-
-        return favorites;
-    }
-
-    /**
-     * This method is used to set the specific position of an app in the fav array.
-     *
-     * @param positions the new positions for favorites
-     */
-    public void setFavoritePositions(List<Pair<String, Integer>> positions) {
-        List<String> favoriteIds = getFavoriteIds();
-
-        positions.stream()
-                .sorted(Comparator.comparingInt(tuple -> tuple.second))
-                .forEach(tuple -> {
-                    String id = tuple.first;
-                    int position = tuple.second;
-
-                    int currentPos = favoriteIds.indexOf(id);
-                    if (currentPos >= 0) {
-                        favoriteIds.remove(currentPos);
-                    }
-                    // Clamp the position so we don't just extend past the end of the array.
-                    position = Math.min(position, favoriteIds.size());
-                    favoriteIds.add(position, id);
-                });
-
-        setFavoriteIds(favoriteIds);
-    }
-
-    public void addToFavorites(String id) {
-        List<String> favoriteIds = getFavoriteIds();
-
-        // Check if we are already a fav icon
-        if (TextUtils.isEmpty(id) || favoriteIds.contains(id)) {
-            return;
-        }
-
-        favoriteIds.add(id);
-        setFavoriteIds(favoriteIds);
-    }
-
-    public void removeFromFavorites(String id) {
-        List<String> favoriteIds = getFavoriteIds();
-
-        // Check if we are not already a fav icon
-        if (!favoriteIds.contains(id)) {
-            return;
-        }
-
-        favoriteIds.remove(id);
-        setFavoriteIds(favoriteIds);
-    }
-
-    public void removeFromFavorites(UserHandle user) {
-        // This is only intended for apps from foreign-profiles
-        if (user.isCurrentUser()) {
-            return;
-        }
-
-        List<String> favoriteIds = getFavoriteIds();
-        List<String> newFavoriteIds = new ArrayList<>();
-        for (String favoriteId : favoriteIds) {
-            if (!favoriteId.startsWith("app://") || !user.hasStringUserSuffix(favoriteId, '/')) {
-                newFavoriteIds.add(favoriteId);
-            }
-        }
-
-        setFavoriteIds(newFavoriteIds);
-    }
-
-    public void resetFavorites() {
-        setFavoriteIds(Collections.emptyList());
-    }
-
-    /**
-     * @param id favorite id
-     * @return true, if id is from favorite
-     */
-    public boolean hasFavorite(String id) {
-        List<String> favoriteIds = getFavoriteIds();
-        return favoriteIds.contains(id);
     }
 
     /**
@@ -738,9 +527,8 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
         Set<String> excludedFromHistory = getExcludedFromHistory();
 
         if (!frozen && !excludedFromHistory.contains(id)) {
-            String query = SearchHandler.getInstance().getLastSearchQuery();
             // Write off the main thread; searchers run on the same single thread, so they always see this entry
-            Searcher.SEARCH_THREAD.execute(() -> DBHelper.insertHistory(this.context, query, id));
+            Searcher.SEARCH_THREAD.execute(() -> DBHelper.insertHistory(this.context, null, id));
         }
     }
 
@@ -757,14 +545,6 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
 
     public void refreshFavorites() {
         notifyMainActivity(MainActivity.REFRESH_FAVORITES);
-    }
-
-    public void renameApp(String componentName, String newName) {
-        DBHelper.addCustomAppName(context, componentName, newName);
-    }
-
-    public void removeRenameApp(String componentName) {
-        DBHelper.removeCustomAppName(context, componentName);
     }
 
     static final class ProviderEntry {
