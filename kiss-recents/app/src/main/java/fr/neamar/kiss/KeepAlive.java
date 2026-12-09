@@ -4,8 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.SystemClock;
 
-import androidx.preference.PreferenceManager;
-
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -13,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.Utilities;
 
 /**
@@ -36,7 +35,7 @@ public final class KeepAlive {
     }
 
     public static void setKept(Context context, String packageName, boolean kept) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context.getApplicationContext());
         Set<String> packages;
         synchronized (KeepAlive.class) {
             // The set returned by SharedPreferences must not be modified: work on a copy
@@ -102,7 +101,7 @@ public final class KeepAlive {
             synchronized (KeepAlive.class) {
                 cached = cachedKeptPackages;
                 if (cached == null) {
-                    SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context.getApplicationContext());
+                    SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context.getApplicationContext());
                     Set<String> stored = prefs.getStringSet(KEY, Collections.<String>emptySet());
                     cached = Collections.unmodifiableSet(new HashSet<>(stored));
                     cachedKeptPackages = cached;

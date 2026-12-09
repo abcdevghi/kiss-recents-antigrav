@@ -1,10 +1,7 @@
 package fr.neamar.kiss;
 
-import static androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
-import static androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO;
-import static androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES;
-
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.TypedArray;
@@ -27,12 +24,11 @@ import android.view.WindowManager;
 import androidx.annotation.AttrRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatDelegate;
-import androidx.preference.PreferenceManager;
 
 import java.lang.ref.WeakReference;
 
 import fr.neamar.kiss.utils.DrawableUtils;
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.WallpaperBlurCache;
 
 /**
@@ -351,22 +347,29 @@ public final class Appearance {
     }
 
     public static void setDefaultNightMode(@NonNull Context context) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return;
+        }
+        UiModeManager um = context.getSystemService(UiModeManager.class);
+        if (um == null) {
+            return;
+        }
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context);
         if ("amoled-dark".equals(getTheme(prefs))) {
-            AppCompatDelegate.setDefaultNightMode(MODE_NIGHT_YES);
+            um.setApplicationNightMode(UiModeManager.MODE_NIGHT_YES);
             return;
         }
 
         switch (prefs.getString("night-mode", "follow-system")) {
             case "follow-system":
-                AppCompatDelegate.setDefaultNightMode(MODE_NIGHT_FOLLOW_SYSTEM);
+                um.setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO);
                 break;
             case "yes":
-                AppCompatDelegate.setDefaultNightMode(MODE_NIGHT_YES);
+                um.setApplicationNightMode(UiModeManager.MODE_NIGHT_YES);
                 break;
             case "no":
             default:
-                AppCompatDelegate.setDefaultNightMode(MODE_NIGHT_NO);
+                um.setApplicationNightMode(UiModeManager.MODE_NIGHT_NO);
                 break;
         }
     }

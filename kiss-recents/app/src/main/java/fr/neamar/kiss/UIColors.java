@@ -15,16 +15,13 @@ import androidx.annotation.ColorRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.StyleableRes;
 import androidx.core.content.ContextCompat;
-import androidx.core.graphics.ColorUtils;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-import androidx.preference.PreferenceManager;
-
-import com.google.android.material.color.DynamicColors;
-import com.google.android.material.color.DynamicColorsOptions;
 
 import java.util.HashMap;
 import java.util.Map;
+
+import fr.neamar.kiss.utils.Prefs;
 
 public class UIColors {
     public static final int COLOR_DEFAULT = 0xFF4CAF50;
@@ -176,20 +173,6 @@ public class UIColors {
     }
 
     public static void applyAccentColor(Activity activity) {
-        if (DynamicColors.isDynamicColorAvailable()) {
-            // use primary color from theme
-            int color = getColorWithoutFallback(activity, "primary-color");
-            if (color == COLOR_TRANSPARENT || color == COLOR_LIGHT_TRANSPARENT || color == COLOR_DARK_TRANSPARENT) {
-                color = COLOR_DEFAULT;
-            }
-
-            DynamicColorsOptions.Builder optionsBuilder = new DynamicColorsOptions.Builder();
-            if (color != COLOR_SYSTEM) {
-                optionsBuilder.setContentBasedSource(color);
-            }
-            DynamicColors.applyToActivityIfAvailable(activity, optionsBuilder.build());
-        }
-
         // We want to update the accent color for the theme.
         // Each possible accent color is defined as a custom overlay, we need to find the matching one and apply it
         Integer overlayAccentResId = OVERLAY_MAP.get(getColorWithoutFallback(activity, "primary-color"));
@@ -226,7 +209,7 @@ public class UIColors {
             window.setStatusBarContrastEnforced(false);
         }
 
-        boolean blackIcons = PreferenceManager.getDefaultSharedPreferences(activity)
+        boolean blackIcons = Prefs.getDefaultSharedPreferences(activity)
                 .getBoolean("black-notification-icons", false);
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
         if (controller != null) {
@@ -265,24 +248,6 @@ public class UIColors {
     }
 
     /**
-     * Get black or white, whichever is more readable on the toolbar.
-     * The toolbar background is the primary color, drawn over the window background (primary color can be transparent).
-     *
-     * @param context themed context
-     * @return color to use for toolbar title and icons
-     */
-    @ColorInt
-    public static int getTextColorOnPrimary(@NonNull Context context) {
-        try (TypedArray array = context.obtainStyledAttributes(new int[]{androidx.appcompat.R.attr.colorPrimary, android.R.attr.windowBackground})) {
-            int background = ColorUtils.compositeColors(array.getColor(0, COLOR_DEFAULT), array.getColor(1, Color.WHITE));
-            if (ColorUtils.calculateContrast(Color.BLACK, background) >= ColorUtils.calculateContrast(Color.WHITE, background)) {
-                return Color.BLACK;
-            }
-            return Color.WHITE;
-        }
-    }
-
-    /**
      * Get color for notification dots.
      *
      * @param context
@@ -290,7 +255,7 @@ public class UIColors {
      */
     @ColorInt
     public static int getNotificationDotColor(Context context, boolean isFavorite) {
-        if (isFavorite && !PreferenceManager.getDefaultSharedPreferences(context).getBoolean("enable-favorites-bar", true)) {
+        if (isFavorite && !Prefs.getDefaultSharedPreferences(context).getBoolean("enable-favorites-bar", true)) {
             return Color.WHITE;
         }
         return getThemedColor(context, "primary-color", R.attr.kiss_notification_dot_color);
@@ -332,7 +297,7 @@ public class UIColors {
 
     @ColorInt
     private static int getColorWithoutFallback(Context context, String preferenceKey) {
-        String colorStr = PreferenceManager.getDefaultSharedPreferences(context).getString(preferenceKey, COLOR_DEFAULT_STR);
+        String colorStr = Prefs.getDefaultSharedPreferences(context).getString(preferenceKey, COLOR_DEFAULT_STR);
         return Color.parseColor(colorStr);
     }
 

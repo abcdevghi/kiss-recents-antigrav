@@ -25,7 +25,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.res.ResourcesCompat;
-import androidx.preference.PreferenceManager;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -46,6 +45,7 @@ import fr.neamar.kiss.utils.DrawableUtils;
 import fr.neamar.kiss.utils.IconShape;
 import fr.neamar.kiss.utils.Log;
 import fr.neamar.kiss.utils.PackageManagerUtils;
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.UserHandle;
 
 /**
@@ -77,7 +77,7 @@ public class IconsHandler {
         this.mSystemPack = new SystemIconPack(baseContext);
         clearOldCache();
         loadAvailableIconsPacks();
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(baseContext);
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(baseContext);
         loadIconsPack(prefs);
         cacheClearIfStale(false);
     }

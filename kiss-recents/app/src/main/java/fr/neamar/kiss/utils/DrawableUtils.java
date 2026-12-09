@@ -21,7 +21,6 @@ import android.util.TypedValue;
 
 import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
-import androidx.preference.PreferenceManager;
 
 import fr.neamar.kiss.R;
 import fr.neamar.kiss.UIColors;
@@ -366,7 +365,7 @@ public class DrawableUtils {
     }
 
     public static boolean isThemedIconEnabled(Context ctx) {
-        return PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean(KEY_THEMED_ICONS, false);
+        return Prefs.getDefaultSharedPreferences(ctx).getBoolean(KEY_THEMED_ICONS, false);
     }
 
     @NonNull

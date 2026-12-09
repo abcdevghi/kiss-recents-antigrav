@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="kiss_icon_background">@color/material_dynamic_secondary30</color>
-    <color name="kiss_icon_background_neutral">@color/material_dynamic_neutral_variant40</color>
-    <color name="kiss_icon_foreground">@color/material_dynamic_primary90</color>
-    <color name="kiss_notification_bar_color">@color/material_dynamic_neutral20</color>
-    <color name="kiss_notification_dot_color">@color/material_dynamic_tertiary80</color>
+    <color name="kiss_icon_background">@android:color/system_accent2_700</color>
+    <color name="kiss_icon_background_neutral">@android:color/system_neutral2_600</color>
+    <color name="kiss_icon_foreground">@android:color/system_accent1_100</color>
+    <color name="kiss_notification_bar_color">@android:color/system_neutral1_800</color>
+    <color name="kiss_notification_dot_color">@android:color/system_accent3_200</color>
 
-    <color name="list_separator">@color/material_dynamic_neutral30</color>
+    <color name="list_separator">@android:color/system_neutral1_700</color>
 
-    <color name="theme_solid_text_color">@color/material_dynamic_neutral90</color>
-    <color name="theme_solid_text_color_secondary">@color/material_dynamic_neutral_variant80</color>
-    <color name="theme_solid_text_color_tertiary">@color/material_dynamic_neutral_variant80</color>
-    <color name="theme_solid_result_color">@color/material_dynamic_neutral90</color>
-    <color name="theme_solid_result_shadow_color">@color/material_dynamic_neutral0</color>
-    <color name="theme_solid_search_color">@color/material_dynamic_neutral_variant90</color>
+    <color name="theme_solid_text_color">@android:color/system_neutral1_100</color>
+    <color name="theme_solid_text_color_secondary">@android:color/system_neutral2_200</color>
+    <color name="theme_solid_text_color_tertiary">@android:color/system_neutral2_200</color>
+    <color name="theme_solid_result_color">@android:color/system_neutral1_100</color>
+    <color name="theme_solid_result_shadow_color">@android:color/system_neutral1_1000</color>
+    <color name="theme_solid_search_color">@android:color/system_neutral2_100</color>
 
-    <color name="theme_semi_transparent_result_color">@color/material_dynamic_neutral90</color>
+    <color name="theme_semi_transparent_result_color">@android:color/system_neutral1_100</color>
 
-    <color name="theme_transparent_result_color">@color/material_dynamic_neutral80</color>
-    <color name="theme_transparent_result_shadow_color">@color/material_dynamic_neutral0</color>
+    <color name="theme_transparent_result_color">@android:color/system_neutral1_200</color>
+    <color name="theme_transparent_result_shadow_color">@android:color/system_neutral1_1000</color>
 </resources>

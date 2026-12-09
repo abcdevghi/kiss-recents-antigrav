@@ -6,9 +6,9 @@ import android.view.View;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.preference.PreferenceManager;
 
 import fr.neamar.kiss.pojo.PojoWithTags;
+import fr.neamar.kiss.utils.Prefs;
 
 public abstract class ResultWithTags<T extends PojoWithTags> extends Result<T> {
 
@@ -17,7 +17,7 @@ public abstract class ResultWithTags<T extends PojoWithTags> extends Result<T> {
     }
 
     public static boolean isShowEntryRam(@NonNull Context context) {
-        return PreferenceManager.getDefaultSharedPreferences(context).getBoolean("show-entry-ram", false);
+        return Prefs.getDefaultSharedPreferences(context).getBoolean("show-entry-ram", false);
     }
 
     /**

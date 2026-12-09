@@ -1,6 +1,6 @@
 -dontobfuscate
 # Settings screens are only referenced from preferences XML
--keep class fr.neamar.kiss.settings.** extends androidx.preference.PreferenceFragmentCompat
+-keep class fr.neamar.kiss.settings.** extends android.preference.PreferenceFragment
 -optimizations !code/allocation/variable
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);

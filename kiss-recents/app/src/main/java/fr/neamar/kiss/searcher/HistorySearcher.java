@@ -1,6 +1,7 @@
 package fr.neamar.kiss.searcher;
 
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -8,7 +9,6 @@ import android.content.pm.ResolveInfo;
 import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
-import androidx.preference.PreferenceManager;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -33,6 +33,7 @@ import fr.neamar.kiss.db.HistoryMode;
 import fr.neamar.kiss.pojo.AppPojo;
 import fr.neamar.kiss.pojo.Pojo;
 import fr.neamar.kiss.utils.PackageManagerUtils;
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.RecentTasks;
 import fr.neamar.kiss.utils.RecentsBridgeClient;
 import fr.neamar.kiss.utils.RunningApps;
@@ -61,7 +62,7 @@ public class HistorySearcher extends Searcher {
     private static final Set<String> dismissedPackages = ConcurrentHashMap.newKeySet();
     private static final Set<Integer> dismissedTaskIds = ConcurrentHashMap.newKeySet();
     private static final Object RUNNING_LOCK = new Object();
-    private static final ExecutorService SNAPSHOT_EXECUTOR = Executors.newFixedThreadPool(3);
+    private static final ExecutorService SNAPSHOT_EXECUTOR = Executors.newFixedThreadPool(2);
 
     private static volatile List<AppPojo> lastTasks = Collections.emptyList();
     private static volatile long lastFetchUptimeMs = 0L;
@@ -168,12 +169,70 @@ public class HistorySearcher extends Searcher {
         return loadRunning(activity, apps, getExcludedIds(activity, dataHandler, apps));
     }
 
+    /**
+     * Fast single-IPC / single-dump lookup used by double-tap quick-switch when cached tasks are not yet populated.
+     * Avoids scanning /proc RSS memory or waiting for app provider loading.
+     */
+    @Nullable
+    public static AppPojo fetchQuickSwitchTask(Context context, @Nullable RootHandler rootHandler, int desiredIndex) {
+        boolean bridgeAvailable = RecentsBridgeClient.isAvailable();
+        boolean rootActivated = rootHandler != null && rootHandler.isRootActivated();
+        if (!bridgeAvailable && !rootActivated) {
+            return null;
+        }
+        List<RecentTasks.Task> tasks = bridgeAvailable
+                ? RecentsBridgeClient.getRecentTasks(16, 0)
+                : RecentTasks.fetch(rootHandler);
+        if (tasks == null || tasks.isEmpty()) {
+            return null;
+        }
+
+        Set<String> hidden = new HashSet<>(4);
+        hidden.add(context.getPackageName());
+        String homePackage = getHomePackage(context);
+        if (homePackage != null) {
+            hidden.add(homePackage);
+        }
+
+        List<RecentTasks.Task> candidates = new ArrayList<>(Math.min(tasks.size(), 16));
+        Set<String> seenKeys = new HashSet<>();
+        for (RecentTasks.Task task : tasks) {
+            if (task.userId != 0 || hidden.contains(task.packageName)) {
+                continue;
+            }
+            if (task.taskId > 0 && dismissedTaskIds.contains(task.taskId)) {
+                continue;
+            }
+            if (!bridgeAvailable && dismissedPackages.contains(task.packageName)) {
+                continue;
+            }
+            String key = task.taskId > 0
+                    ? ("task:" + task.taskId)
+                    : (task.packageName + "/" + task.activityName);
+            if (!seenKeys.add(key)) {
+                continue;
+            }
+            candidates.add(task);
+        }
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        int clampedIdx = Math.max(0, Math.min(desiredIndex, candidates.size() - 1));
+        RecentTasks.Task chosen = candidates.get(clampedIdx);
+        String id = "task://" + chosen.taskId + "/" + chosen.packageName + "/" + chosen.activityName;
+        AppPojo pojo = new AppPojo(id, chosen.packageName, chosen.activityName, UserHandle.OWNER, false, true);
+        pojo.taskId = chosen.taskId;
+        pojo.hasTaskIcon = chosen.hasTaskIcon;
+        pojo.setName((chosen.label != null && !chosen.label.isEmpty()) ? chosen.label : chosen.packageName);
+        return pojo;
+    }
+
     private static Set<String> getExcludedIds(MainActivity activity, DataHandler dataHandler, @Nullable List<AppPojo> apps) {
         // Gather excluded
         Set<String> excludedPojoById = new HashSet<>(dataHandler.getExcludedFromHistory());
 
         // Excluded apps are hidden here too, unless they are shown in search
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(activity);
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(activity);
         if (apps != null && !prefs.getBoolean("enable-excluded-apps", false)) {
             for (AppPojo app : apps) {
                 if (app.isExcluded()) {
@@ -313,7 +372,7 @@ public class HistorySearcher extends Searcher {
                 }
             });
 
-            SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(activity);
+            SharedPreferences prefs = Prefs.getDefaultSharedPreferences(activity);
             boolean ramHistorySort = prefs.getBoolean("ram-history-sort", false);
             if (ramHistorySort) {
                 int historyCount = Math.min(5, result.tasks.size());
@@ -397,13 +456,13 @@ public class HistorySearcher extends Searcher {
      * The app that is the home screen, which is always running
      */
     @Nullable
-    private static String getHomePackage(MainActivity activity) {
+    private static String getHomePackage(Context context) {
         if (homePackageResolved) {
             return cachedHomePackage;
         }
         Intent home = new Intent(Intent.ACTION_MAIN);
         home.addCategory(Intent.CATEGORY_HOME);
-        ResolveInfo info = activity.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+        ResolveInfo info = context.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
         String resolved = info == null || info.activityInfo == null ? null : info.activityInfo.packageName;
         if (resolved != null && !"android".equals(resolved)) {
             cachedHomePackage = resolved;

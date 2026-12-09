@@ -53,6 +53,7 @@ final class RecentsBridgeService extends Binder {
     static final int TX_GET_WALLPAPER_BITMAP = IBinder.FIRST_CALL_TRANSACTION + 7;
     static final int TX_GET_PROCESS_MEMORY = IBinder.FIRST_CALL_TRANSACTION + 8;
     static final int TX_SET_HOME_EXIT_LISTENER = IBinder.FIRST_CALL_TRANSACTION + 9;
+    static final int TX_NOTIFY_RECENTS_LEFT = IBinder.FIRST_CALL_TRANSACTION + 10;
     static final String HOME_LISTENER_DESCRIPTOR = "fr.neamar.kiss.xposed.IHomeExitListener";
     static final int CB_ON_HOME_PRESSED = IBinder.FIRST_CALL_TRANSACTION;
 
@@ -210,6 +211,11 @@ final class RecentsBridgeService extends Binder {
                 boolean enabled = data.readInt() != 0;
                 setHomeExitListener(listener, enabled);
                 reply.writeNoException();
+                return true;
+            }
+            case TX_NOTIFY_RECENTS_LEFT: {
+                data.enforceInterface(DESCRIPTOR);
+                RecentsHook.markRecentsLeft();
                 return true;
             }
             default:
@@ -439,6 +445,7 @@ final class RecentsBridgeService extends Binder {
             boolean sent = listener.transact(CB_ON_HOME_PRESSED, data, null, IBinder.FLAG_ONEWAY);
             if (sent) {
                 homeExitInterceptEnabled = false;
+                RecentsHook.markRecentsLeft();
             } else {
                 homeExitInterceptEnabled = false;
                 homeExitListener = null;

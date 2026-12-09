@@ -12,7 +12,6 @@ import android.content.pm.LauncherApps;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
-import androidx.preference.PreferenceManager;
 
 import java.util.Collection;
 import java.util.List;
@@ -22,6 +21,7 @@ import fr.neamar.kiss.KissApplication;
 import fr.neamar.kiss.db.DBHelper;
 import fr.neamar.kiss.pojo.AppPojo;
 import fr.neamar.kiss.utils.PackageManagerUtils;
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.UserHandle;
 
 /**
@@ -45,7 +45,7 @@ public class PackageAddedRemovedHandler extends BroadcastReceiver {
         if (Intent.ACTION_PACKAGE_ADDED.equals(action)) {
             if (!replacing) {
                 for (String packageName : packageNames) {
-                    if (PreferenceManager.getDefaultSharedPreferences(ctx).getBoolean("enable-app-history", true)) {
+                    if (Prefs.getDefaultSharedPreferences(ctx).getBoolean("enable-app-history", true)) {
                         KissApplication.getApplication(ctx).getDataHandler().addPackageToHistory(ctx, user, packageName);
                     }
                 }

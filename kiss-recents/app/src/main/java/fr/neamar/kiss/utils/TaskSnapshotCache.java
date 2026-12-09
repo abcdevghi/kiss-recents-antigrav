@@ -11,21 +11,21 @@ import androidx.annotation.Nullable;
  */
 public final class TaskSnapshotCache {
 
-    private static final int MAX_HIRES_CACHE_BYTES = 10 * 1024 * 1024;
-    private static final int MAX_THUMB_CACHE_BYTES = 6 * 1024 * 1024;
-    private static final int UI_HIDDEN_THUMB_CACHE_BYTES = 3 * 1024 * 1024;
+    private static final int MAX_HIRES_CACHE_BYTES = 6 * 1024 * 1024;
+    private static final int MAX_THUMB_CACHE_BYTES = 4 * 1024 * 1024;
+    private static final int UI_HIDDEN_THUMB_CACHE_BYTES = 2 * 1024 * 1024;
 
     private static final LruCache<Integer, Bitmap> CACHE = new LruCache<Integer, Bitmap>(MAX_HIRES_CACHE_BYTES) {
         @Override
         protected int sizeOf(Integer key, Bitmap value) {
-            return Math.max(1, value.getByteCount());
+            return Math.max(1, value.getAllocationByteCount());
         }
     };
 
     private static final LruCache<Integer, Bitmap> THUMB_CACHE = new LruCache<Integer, Bitmap>(MAX_THUMB_CACHE_BYTES) {
         @Override
         protected int sizeOf(Integer key, Bitmap value) {
-            return Math.max(1, value.getByteCount());
+            return Math.max(1, value.getAllocationByteCount());
         }
     };
 

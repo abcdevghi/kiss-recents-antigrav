@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.preference.PreferenceManager;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -13,6 +12,8 @@ import org.json.JSONObject;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+
+import fr.neamar.kiss.utils.Prefs;
 
 /**
  * Manages user-saved configuration slots and "empty config" resets.
@@ -161,7 +162,7 @@ public final class ConfigSlots {
         if (index < 0 || index >= SLOT_COUNT) {
             return false;
         }
-        SharedPreferences defaultPrefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences defaultPrefs = Prefs.getDefaultSharedPreferences(context);
         migrateLegacyPrefsIfNeeded(defaultPrefs);
 
         JSONObject root = new JSONObject();
@@ -186,7 +187,7 @@ public final class ConfigSlots {
 
     public static boolean loadSlot(@NonNull Context context, int index) {
         SlotInfo info = getSlotInfo(context, index);
-        SharedPreferences defaultPrefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences defaultPrefs = Prefs.getDefaultSharedPreferences(context);
         SharedPreferences.Editor editor = defaultPrefs.edit();
         editor.remove("selected-banner-no-outline");
         editor.remove("free-scroll-banners");
@@ -198,7 +199,7 @@ public final class ConfigSlots {
     }
 
     public static boolean resetToEmptyConfig(@NonNull Context context) {
-        SharedPreferences defaultPrefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences defaultPrefs = Prefs.getDefaultSharedPreferences(context);
         SharedPreferences.Editor editor = defaultPrefs.edit();
         editor.remove("selected-banner-no-outline");
         editor.remove("free-scroll-banners");

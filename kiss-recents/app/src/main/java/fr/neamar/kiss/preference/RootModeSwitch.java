@@ -1,17 +1,17 @@
 package fr.neamar.kiss.preference;
 
+import android.app.AlertDialog;
 import android.content.Context;
+import android.preference.SwitchPreference;
 import android.util.AttributeSet;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.preference.SwitchPreference;
-
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import fr.neamar.kiss.KissApplication;
 import fr.neamar.kiss.R;
 
+@SuppressWarnings("deprecation")
 public class RootModeSwitch extends SwitchPreference {
 
     public RootModeSwitch(@NonNull Context context, @Nullable AttributeSet attrs, int defStyleAttr, int defStyleRes) {
@@ -31,16 +31,16 @@ public class RootModeSwitch extends SwitchPreference {
     }
 
     @Override
-    protected void onSetInitialValue(Object defaultValue) {
+    protected void onSetInitialValue(boolean restorePersistedValue, Object defaultValue) {
         // No root check here: it runs su and can block the main thread (ANR). onClick checks instead.
-        super.onSetInitialValue(defaultValue);
+        super.onSetInitialValue(restorePersistedValue, defaultValue);
     }
 
     @Override
     protected void onClick() {
         if (!isChecked() && !KissApplication.getApplication(getContext()).getRootHandler().isRootAvailable()) {
             //show error dialog
-            new MaterialAlertDialogBuilder(getContext()).setMessage(R.string.root_mode_error)
+            new AlertDialog.Builder(getContext()).setMessage(R.string.root_mode_error)
                     .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                         // does nothing
                     }).show();

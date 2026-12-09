@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <fr.neamar.kiss.ui.WallpaperClearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/mainRoot"
     android:layout_width="match_parent"
@@ -63,7 +62,7 @@
                 android:paddingEnd="@dimen/launcher_button_padding"
                 android:paddingRight="@dimen/launcher_button_padding"
                 android:src="@drawable/ic_launcher_white"
-                app:tint="?attr/colorPrimary" />
+                android:tint="?android:attr/colorPrimary" />
 
             <ProgressBar
                 android:id="@+id/loaderBar"
@@ -110,7 +109,7 @@
                 android:paddingEnd="@dimen/launcher_button_padding"
                 android:paddingRight="@dimen/launcher_button_padding"
                 android:src="@drawable/ic_close"
-                app:tint="?attr/searchColor" />
+                android:tint="?attr/searchColor" />
         </FrameLayout>
 
     </RelativeLayout>

@@ -1,8 +1,12 @@
 package fr.neamar.kiss.settings;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.preference.Preference;
+import android.preference.PreferenceFragment;
+import android.preference.TwoStatePreference;
 import android.text.InputType;
 import android.text.format.DateUtils;
 import android.widget.EditText;
@@ -11,24 +15,25 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.preference.Preference;
-import androidx.preference.PreferenceFragmentCompat;
-import androidx.preference.PreferenceManager;
-import androidx.preference.TwoStatePreference;
-
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import fr.neamar.kiss.R;
 import fr.neamar.kiss.utils.DrawableUtils;
+import fr.neamar.kiss.utils.Prefs;
 
-public class SettingsFragment extends PreferenceFragmentCompat {
+@SuppressWarnings("deprecation")
+public class SettingsFragment extends PreferenceFragment {
 
     @Override
-    public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
+    public void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context);
         ConfigSlots.migrateLegacyPrefsIfNeeded(prefs);
 
-        setPreferencesFromResource(R.xml.preferences, rootKey);
+        addPreferencesFromResource(R.xml.preferences);
 
         for (int i = 0; i < ConfigSlots.SLOT_COUNT; i++) {
             final int slotIndex = i;
@@ -53,11 +58,15 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         Preference importAppearance = findPreference("import-appearance");
         if (importAppearance != null) {
             importAppearance.setOnPreferenceClickListener(preference -> {
-                int message = AppearanceImport.importFromClipboard(requireContext());
-                Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show();
+                Context host = getActivity();
+                if (host == null) {
+                    return true;
+                }
+                int message = AppearanceImport.importFromClipboard(host);
+                Toast.makeText(host, message, Toast.LENGTH_SHORT).show();
                 if (message == R.string.import_appearance_done) {
                     // Show this screen with the imported theme
-                    requireActivity().recreate();
+                    getActivity().recreate();
                 }
                 return true;
             });
@@ -65,7 +74,10 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void showSlotActionsDialog(final int slotIndex) {
-        Context context = requireContext();
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
         ConfigSlots.SlotInfo info = ConfigSlots.getSlotInfo(context, slotIndex);
         String displayTitle = formatSlotTitle(context, info);
 
@@ -74,7 +86,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                     getString(R.string.config_slot_action_save),
                     getString(R.string.config_slot_action_load_empty)
             };
-            new MaterialAlertDialogBuilder(context)
+            new AlertDialog.Builder(context)
                     .setTitle(displayTitle)
                     .setItems(actions, (dialog, which) -> {
                         if (which == 0) {
@@ -92,7 +104,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                     getString(R.string.config_slot_action_rename),
                     getString(R.string.config_slot_action_clear)
             };
-            new MaterialAlertDialogBuilder(context)
+            new AlertDialog.Builder(context)
                     .setTitle(displayTitle)
                     .setItems(actions, (dialog, which) -> {
                         if (which == 0) {
@@ -121,12 +133,15 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void showSaveNameDialog(final int slotIndex, @Nullable String initialName) {
-        Context context = requireContext();
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
         EditText input = createDialogInput(context, initialName, getString(R.string.config_slot_name_hint));
         FrameLayout container = wrapDialogInput(context, input);
         String defaultTitle = getString(R.string.config_slot_default_title, slotIndex + 1);
 
-        new MaterialAlertDialogBuilder(context)
+        new AlertDialog.Builder(context)
                 .setTitle(getString(R.string.config_slot_action_save))
                 .setView(container)
                 .setPositiveButton(R.string.config_slot_save_action, (dialog, which) -> {
@@ -144,12 +159,15 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void showRenameDialog(final int slotIndex, @Nullable String currentName) {
-        Context context = requireContext();
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
         EditText input = createDialogInput(context, currentName, getString(R.string.config_slot_name_hint));
         FrameLayout container = wrapDialogInput(context, input);
         String defaultTitle = getString(R.string.config_slot_default_title, slotIndex + 1);
 
-        new MaterialAlertDialogBuilder(context)
+        new AlertDialog.Builder(context)
                 .setTitle(R.string.config_slot_action_rename)
                 .setView(container)
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
@@ -167,8 +185,11 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void showResetEmptyDialog() {
-        Context context = requireContext();
-        new MaterialAlertDialogBuilder(context)
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
+        new AlertDialog.Builder(context)
                 .setTitle(R.string.reset_empty_config_title)
                 .setMessage(R.string.reset_empty_config_confirm)
                 .setPositiveButton(R.string.reset_empty_config_action, (dialog, which) -> {
@@ -184,7 +205,10 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void applySlot(int slotIndex, String displayTitle) {
-        Context context = requireContext();
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
         ConfigSlots.SlotInfo info = ConfigSlots.getSlotInfo(context, slotIndex);
         if (ConfigSlots.loadSlot(context, slotIndex)) {
             syncSwitchWidgets();
@@ -197,7 +221,11 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void syncSwitchWidgets() {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(requireContext());
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context);
         for (String key : ConfigSlots.CONFIG_KEYS) {
             Preference pref = findPreference(key);
             if (pref instanceof TwoStatePreference) {
@@ -207,7 +235,10 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private void refreshSlotSummaries() {
-        Context context = requireContext();
+        Context context = getActivity();
+        if (context == null) {
+            return;
+        }
         for (int i = 0; i < ConfigSlots.SLOT_COUNT; i++) {
             Preference pref = findPreference(ConfigSlots.SLOT_PREF_KEYS[i]);
             if (pref == null) {

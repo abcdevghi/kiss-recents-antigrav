@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 
 import androidx.annotation.StringRes;
 import androidx.core.content.ContextCompat;
-import androidx.preference.PreferenceManager;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -17,6 +16,7 @@ import fr.neamar.kiss.KissApplication;
 import fr.neamar.kiss.R;
 import fr.neamar.kiss.UIColors;
 import fr.neamar.kiss.utils.Log;
+import fr.neamar.kiss.utils.Prefs;
 
 /**
  * Imports the appearance from the settings exported by KISS (Settings > Import/Export > Export settings),
@@ -52,7 +52,7 @@ public final class AppearanceImport {
             return R.string.import_appearance_invalid;
         }
 
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context);
         SharedPreferences.Editor editor = prefs.edit();
         for (String key : Appearance.KEYS) {
             if (!json.has(key)) {

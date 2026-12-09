@@ -18,7 +18,6 @@ import androidx.annotation.LayoutRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
-import androidx.preference.PreferenceManager;
 
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -34,6 +33,7 @@ import fr.neamar.kiss.searcher.QueryInterface;
 import fr.neamar.kiss.ui.ListPopup;
 import fr.neamar.kiss.utils.DrawableUtils;
 import fr.neamar.kiss.utils.Log;
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.Utilities;
 
 public abstract class Result<T extends Pojo> {
@@ -273,7 +273,7 @@ public abstract class Result<T extends Pojo> {
     }
 
     protected boolean isHideIcons(Context context) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context);
         return prefs.getBoolean("icons-hide", false);
     }
 

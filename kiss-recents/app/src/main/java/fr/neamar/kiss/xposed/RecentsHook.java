@@ -39,11 +39,17 @@ public class RecentsHook implements IXposedHookZygoteInit, IXposedHookLoadPackag
     /** Tells the screen that recents was pressed: a second press goes to the previous/current app. Same as MainActivity.EXTRA_RECENTS_PRESSED. */
     private static final String EXTRA_RECENTS_PRESSED = "fr.neamar.kiss.RECENTS_PRESSED";
     private static final String EXTRA_OPENED_FROM_HOME = "fr.neamar.kiss.OPENED_FROM_HOME";
+    private static final String EXTRA_PRESS_UPTIME_MS = "fr.neamar.kiss.PRESS_UPTIME_MS";
+    private static final String EXTRA_SESSION_START_UPTIME_MS = "fr.neamar.kiss.SESSION_START_UPTIME_MS";
+    private static final String EXTRA_PRESS_COUNT = "fr.neamar.kiss.PRESS_COUNT";
+    private static final String EXTRA_PRESS_SEQUENCE = "fr.neamar.kiss.PRESS_SEQUENCE";
     private static final String EXTRA_BRIDGE_BUNDLE = "fr.neamar.kiss.RECENTS_BRIDGE_BUNDLE";
     private static final String KEY_BRIDGE_BINDER = "bridge_binder";
 
     /** Suppresses duplicate hook callbacks inside the same process for a single physical press. */
-    private static final long SAME_PROCESS_DEBOUNCE_MS = 100;
+    private static final long SAME_PROCESS_DEBOUNCE_MS = 100L;
+    /** Grace window while a cold-started MainActivity finishes coming to foreground. */
+    private static final long COLD_START_GRACE_MS = 650L;
 
     /** Set to true temporarily when diagnosing unknown ROM recents classes in debug builds. */
     private static final boolean ENABLE_DISCOVERY = false;
@@ -68,6 +74,16 @@ public class RecentsHook implements IXposedHookZygoteInit, IXposedHookLoadPackag
     private static volatile ComponentName cachedTargetComponent;
     private static volatile Method currentApplicationMethod;
     private static volatile long lastLaunchUptimeMs = 0L;
+    private static volatile long sessionStartUptimeMs = 0L;
+    private static volatile int sessionPressCount = 0;
+    private static volatile long pressSequence = 0L;
+    private static volatile boolean sessionOpenedFromHome = false;
+    private static volatile boolean sessionUserLeft = false;
+
+    static void markRecentsLeft() {
+        sessionUserLeft = true;
+        sessionPressCount = 0;
+    }
 
     @Override
     public void initZygote(StartupParam startupParam) {
@@ -285,13 +301,32 @@ public class RecentsHook implements IXposedHookZygoteInit, IXposedHookLoadPackag
             return false;
         }
         RecentsBridgeService.setHostContext(starter);
-        boolean openedFromHome = RecentsBridgeService.isHomeOnTop();
+
+        boolean kissOnTop = RecentsBridgeService.isKissOnTop();
+        boolean withinColdGrace = !sessionUserLeft
+                && sessionStartUptimeMs > 0L
+                && (now - sessionStartUptimeMs) <= COLD_START_GRACE_MS;
+        boolean continuation = !sessionUserLeft && (kissOnTop || withinColdGrace) && sessionPressCount > 0;
+
+        final boolean openedFromHome;
+        final long sessionStart;
+        final int pressCount;
+        final long seq = pressSequence + 1L;
+        if (continuation) {
+            openedFromHome = sessionOpenedFromHome;
+            sessionStart = sessionStartUptimeMs;
+            pressCount = sessionPressCount + 1;
+        } else {
+            openedFromHome = RecentsBridgeService.isHomeOnTop();
+            sessionStart = now;
+            pressCount = 1;
+        }
 
         Bundle noAnimOptions = createNoAnimOptions(starter);
         ComponentName target = cachedTargetComponent;
         if (target != null) {
-            if (tryStart(starter, target, noAnimOptions, openedFromHome)) {
-                lastLaunchUptimeMs = now;
+            if (tryStart(starter, target, noAnimOptions, openedFromHome, now, sessionStart, pressCount, seq)) {
+                recordLaunchMetadata(now, sessionStart, pressCount, seq, openedFromHome);
                 return true;
             }
             // App may have been uninstalled or switched between release and debug
@@ -300,21 +335,36 @@ public class RecentsHook implements IXposedHookZygoteInit, IXposedHookLoadPackag
 
         for (String packageName : TARGET_PACKAGES) {
             ComponentName candidate = new ComponentName(packageName, TARGET_ACTIVITY);
-            if (tryStart(starter, candidate, noAnimOptions, openedFromHome)) {
+            if (tryStart(starter, candidate, noAnimOptions, openedFromHome, now, sessionStart, pressCount, seq)) {
                 cachedTargetComponent = candidate;
-                lastLaunchUptimeMs = now;
+                recordLaunchMetadata(now, sessionStart, pressCount, seq, openedFromHome);
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean tryStart(Context starter, ComponentName component, Bundle options, boolean openedFromHome) {
+    private static void recordLaunchMetadata(long now, long sessionStart, int pressCount, long seq, boolean openedFromHome) {
+        lastLaunchUptimeMs = now;
+        sessionStartUptimeMs = sessionStart;
+        sessionPressCount = pressCount;
+        pressSequence = seq;
+        sessionOpenedFromHome = openedFromHome;
+        sessionUserLeft = false;
+    }
+
+    private static boolean tryStart(Context starter, ComponentName component, Bundle options,
+                                    boolean openedFromHome, long pressUptimeMs, long sessionStart,
+                                    int pressCount, long seq) {
         Intent intent = new Intent(Intent.ACTION_MAIN);
         intent.setComponent(component);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         intent.putExtra(EXTRA_RECENTS_PRESSED, true);
         intent.putExtra(EXTRA_OPENED_FROM_HOME, openedFromHome);
+        intent.putExtra(EXTRA_PRESS_UPTIME_MS, pressUptimeMs);
+        intent.putExtra(EXTRA_SESSION_START_UPTIME_MS, sessionStart);
+        intent.putExtra(EXTRA_PRESS_COUNT, pressCount);
+        intent.putExtra(EXTRA_PRESS_SEQUENCE, seq);
 
         Bundle bridgeBundle = new Bundle();
         bridgeBundle.putBinder(KEY_BRIDGE_BINDER, RecentsBridgeService.getInstance());

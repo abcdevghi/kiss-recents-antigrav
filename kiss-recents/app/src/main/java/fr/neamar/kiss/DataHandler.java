@@ -12,7 +12,6 @@ import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
-import androidx.preference.PreferenceManager;
 
 import java.util.*;
 import java.util.function.Consumer;
@@ -29,6 +28,7 @@ import fr.neamar.kiss.pojo.Pojo;
 import fr.neamar.kiss.searcher.Searcher;
 import fr.neamar.kiss.utils.Log;
 import fr.neamar.kiss.utils.PackageManagerUtils;
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.UserHandle;
 
 public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeListener {
@@ -62,7 +62,7 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
         profileChangedHandler.register(this.context.getApplicationContext());
 
         // Monitor changes for service preferences (to automatically start and stop services)
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context);
         prefs.registerOnSharedPreferenceChangeListener(this);
 
         for (ProviderName providerName : ProviderName.values()) {
@@ -371,7 +371,7 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
      * @return history mode from settings: Recency vs Frecency vs Frequency vs Adaptive vs Alphabetically
      */
     public HistoryMode getHistoryMode() {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(context);
         return HistoryMode.valueById(prefs.getString("history-mode", "recency"));
     }
 
@@ -390,7 +390,7 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
 
     @NonNull
     public Set<String> getExcludedFromHistory() {
-        Set<String> excluded = PreferenceManager.getDefaultSharedPreferences(context).getStringSet("excluded-apps-from-history", null);
+        Set<String> excluded = Prefs.getDefaultSharedPreferences(context).getStringSet("excluded-apps-from-history", null);
         if (excluded != null) {
             return new HashSet<>(excluded);
         } else {
@@ -402,7 +402,7 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
 
     @NonNull
     public Set<String> getExcluded() {
-        Set<String> excluded = PreferenceManager.getDefaultSharedPreferences(context).getStringSet("excluded-apps", null);
+        Set<String> excluded = Prefs.getDefaultSharedPreferences(context).getStringSet("excluded-apps", null);
         if (excluded != null) {
             return new HashSet<>(excluded);
         } else {
@@ -415,14 +415,14 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
     public void addToExcluded(AppPojo app) {
         Set<String> excluded = getExcluded();
         excluded.add(app.getComponentName());
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", excluded).apply();
+        Prefs.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", excluded).apply();
         updateApp(app, a -> a.setExcluded(true));
     }
 
     public void removeFromExcluded(AppPojo app) {
         Set<String> excluded = getExcluded();
         excluded.remove(app.getComponentName());
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", excluded).apply();
+        Prefs.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", excluded).apply();
         updateApp(app, a -> a.setExcluded(false));
     }
 
@@ -435,7 +435,7 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
             }
         }
 
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", newExcluded).apply();
+        Prefs.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", newExcluded).apply();
     }
 
     public void removeFromExcluded(UserHandle user) {
@@ -452,7 +452,7 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
             }
         }
 
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", newExcluded).apply();
+        Prefs.getDefaultSharedPreferences(context).edit().putStringSet("excluded-apps", newExcluded).apply();
     }
 
     /**
@@ -521,7 +521,7 @@ public class DataHandler implements SharedPreferences.OnSharedPreferenceChangeLi
             return;
         }
 
-        boolean frozen = PreferenceManager.getDefaultSharedPreferences(context).
+        boolean frozen = Prefs.getDefaultSharedPreferences(context).
                 getBoolean("freeze-history", false);
 
         Set<String> excludedFromHistory = getExcludedFromHistory();

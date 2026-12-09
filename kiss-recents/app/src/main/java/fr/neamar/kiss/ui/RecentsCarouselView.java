@@ -92,6 +92,9 @@ public class RecentsCarouselView extends FrameLayout {
 
         default void onLabelsReadyForDeferredWork() {
         }
+
+        default void onContextMenuOpenChanged(boolean open) {
+        }
     }
 
     private enum DragMode {
@@ -229,6 +232,7 @@ public class RecentsCarouselView extends FrameLayout {
     private float grabScale = 1f;
     private float horizontalSwipePx = 0f;
     private float contextMenuProgress = 0f;
+    private boolean lastReportedContextMenuOpen = false;
     private boolean grabbed = false;
     private int grabbedVisualIndex = -1;
     private boolean inLayout = false;
@@ -1128,6 +1132,7 @@ public class RecentsCarouselView extends FrameLayout {
         dismissingVisualIndex = -1;
         dismissingDx = 0f;
         contextMenuLayer.setVisibility(View.GONE);
+        notifyContextMenuOpenChanged(false);
         clearAllItemViews();
         if (bannerView != null) {
             bannerView.setTag(R.id.banner_scrim, null);
@@ -1176,6 +1181,7 @@ public class RecentsCarouselView extends FrameLayout {
             dismissingVisualIndex = -1;
             dismissingDx = 0f;
             contextMenuLayer.setVisibility(View.GONE);
+            notifyContextMenuOpenChanged(false);
             clearAllItemViews();
             if (launchEntranceAnim && pendingLaunchEntrance) {
                 pendingLaunchEntrance = false;
@@ -2595,11 +2601,22 @@ public class RecentsCarouselView extends FrameLayout {
                 bindContextButtons();
                 contextMenuLayer.setVisibility(View.VISIBLE);
                 dismissScrollbarForContext();
+                notifyContextMenuOpenChanged(true);
             }
         } else {
             if (contextMenuLayer.getVisibility() != View.GONE) {
                 contextMenuLayer.setVisibility(View.GONE);
                 invalidateViewport();
+                notifyContextMenuOpenChanged(false);
+            }
+        }
+    }
+
+    private void notifyContextMenuOpenChanged(boolean open) {
+        if (lastReportedContextMenuOpen != open) {
+            lastReportedContextMenuOpen = open;
+            if (callback != null) {
+                callback.onContextMenuOpenChanged(open);
             }
         }
     }
@@ -3739,6 +3756,7 @@ public class RecentsCarouselView extends FrameLayout {
         bv.setVisibility(View.VISIBLE);
         bv.bringToFront();
         contextMenuLayer.setVisibility(View.GONE);
+        notifyContextMenuOpenChanged(false);
 
         openSesameActive = true;
         openSesameProgress = 0f;

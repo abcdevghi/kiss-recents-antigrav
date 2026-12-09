@@ -101,6 +101,12 @@ public class RecordAdapter extends BaseAdapter {
         notifyDataSetChanged();
     }
 
+    public void trimCachedIcons(int keepCount) {
+        for (int i = Math.max(0, keepCount); i < results.size(); i++) {
+            results.get(i).clearIcon();
+        }
+    }
+
     public void clear() {
         this.results.clear();
         notifyDataSetChanged();

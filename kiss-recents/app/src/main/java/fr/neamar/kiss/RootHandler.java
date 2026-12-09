@@ -3,8 +3,6 @@ package fr.neamar.kiss;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-import androidx.preference.PreferenceManager;
-
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -19,6 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 
 import fr.neamar.kiss.utils.Log;
+import fr.neamar.kiss.utils.Prefs;
 
 public class RootHandler {
 
@@ -44,7 +43,7 @@ public class RootHandler {
     }
 
     void resetRootHandler(Context ctx) {
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(ctx);
+        SharedPreferences prefs = Prefs.getDefaultSharedPreferences(ctx);
         isRootActivated = prefs.getBoolean("root-mode", false);
         if (!isRootActivated) {
             closeShell();

@@ -2,10 +2,12 @@ package fr.neamar.kiss;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ActivityOptions;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentCallbacks2;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -35,15 +37,14 @@ import android.view.ViewParent;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.window.SplashScreenView;
 
-import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
-import androidx.preference.PreferenceManager;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -63,6 +64,7 @@ import fr.neamar.kiss.ui.RecentsCarouselView;
 import fr.neamar.kiss.ui.WallpaperClearLayout;
 import fr.neamar.kiss.utils.DrawableUtils;
 import fr.neamar.kiss.utils.Log;
+import fr.neamar.kiss.utils.Prefs;
 import fr.neamar.kiss.utils.RecentsBridgeClient;
 import fr.neamar.kiss.utils.RunningApps;
 import fr.neamar.kiss.utils.SystemBars;
@@ -73,7 +75,7 @@ import fr.neamar.kiss.utils.WallpaperBlurCache;
  * The only screen: a list of recently used apps, a bar that sends the user Home when tapped,
  * a button to clear all recents and a button opening the settings.
  */
-public class MainActivity extends AppCompatActivity implements QueryInterface {
+public class MainActivity extends Activity implements QueryInterface {
 
     public static final String START_LOAD = "fr.neamar.summon.START_LOAD";
     public static final String LOAD_OVER = "fr.neamar.summon.LOAD_OVER";
@@ -82,8 +84,12 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     /** Put by the LSPosed hook on the intent it opens this screen with when the recents button is pressed */
     public static final String EXTRA_RECENTS_PRESSED = "fr.neamar.kiss.RECENTS_PRESSED";
     public static final String EXTRA_OPENED_FROM_HOME = "fr.neamar.kiss.OPENED_FROM_HOME";
+    public static final String EXTRA_PRESS_UPTIME_MS = "fr.neamar.kiss.PRESS_UPTIME_MS";
+    public static final String EXTRA_SESSION_START_UPTIME_MS = "fr.neamar.kiss.SESSION_START_UPTIME_MS";
+    public static final String EXTRA_PRESS_COUNT = "fr.neamar.kiss.PRESS_COUNT";
+    public static final String EXTRA_PRESS_SEQUENCE = "fr.neamar.kiss.PRESS_SEQUENCE";
     /** Minimum gap between two human taps; anything faster is a duplicate hook callback. */
-    private static final long DUPLICATE_BOUNCE_WINDOW_MS = 150;
+    private static final long DUPLICATE_BOUNCE_WINDOW_MS = 105;
     /** A second press of recents within this window while Recents is open switches to the previous app. */
     private static final long DOUBLE_PRESS_WINDOW_MS = 1500;
     private static final long CACHED_TASKS_MAX_AGE_MS = 2500;
@@ -124,6 +130,12 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     private boolean lastBlurEnabled;
     private boolean lastNativeBlur;
     private boolean lastHasCachedBlur;
+    private boolean openingSettings;
+    private boolean recreatingActivity;
+    private boolean isFastFinishing;
+    private boolean backCallbackRegistered;
+    @Nullable
+    private OnBackInvokedCallback contextMenuBackCallback;
     private float launchTransitionAlpha = 1f;
     private float launchTransitionTx = 0f;
     private float openSesameFadeAlpha = 1f;
@@ -131,6 +143,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     private final Appearance.BlurWipeState blurWipeState = new Appearance.BlurWipeState();
     private long lastRecentsPress;
     private long sessionStartUptimeMs;
+    private long lastPressSequence;
     private long lastPausedUptimeMs;
     @Nullable
     private BroadcastReceiver screenLockReceiver;
@@ -162,10 +175,22 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        openingSettings = false;
+        recreatingActivity = false;
+        isFastFinishing = false;
         boolean isKissApp = getApplication() instanceof KissApplication;
+        Intent launchIntent = getIntent();
         if (isKissApp) {
-            prefs = PreferenceManager.getDefaultSharedPreferences(this);
+            prefs = Prefs.getDefaultSharedPreferences(this);
             ConfigSlots.migrateLegacyPrefsIfNeeded(prefs);
+            RecentsBridgeClient.attachFromIntent(launchIntent);
+            if (canHandleColdDoubleTapEarly(launchIntent)) {
+                isFastFinishing = true;
+                super.onCreate(savedInstanceState);
+                disableActivityTransition();
+                executeColdDoubleTap(launchIntent);
+                return;
+            }
             // Theme must be applied before super.onCreate() so window attributes initialize cleanly
             Appearance.applyTheme(this, prefs);
             appearanceSignature = Appearance.signature(prefs);
@@ -189,9 +214,6 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         UIColors.updateThemePrimaryColor(this);
 
         KissApplication.getApplication(this).getDataHandler().setMainActivity(this);
-
-        Intent launchIntent = getIntent();
-        RecentsBridgeClient.attachFromIntent(launchIntent);
 
         setContentView(R.layout.main);
         View contentView = findViewById(android.R.id.content);
@@ -265,6 +287,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                 explicitlyNavigatedAway = true;
                 resetCarouselOnNextResume = true;
                 resetRecentsPressState();
+                RecentsBridgeClient.notifyRecentsLeft();
                 updateHomeExitListener();
                 if (sourceView != null && Boolean.TRUE.equals(sourceView.getTag(R.id.banner_scrim))) {
                     disableActivityTransition();
@@ -283,6 +306,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                 explicitlyNavigatedAway = true;
                 resetCarouselOnNextResume = true;
                 resetRecentsPressState();
+                RecentsBridgeClient.notifyRecentsLeft();
                 updateHomeExitListener();
             }
 
@@ -343,6 +367,11 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
                     RunningApps.refreshBridgeMemoryAsync(MainActivity.this::refreshSearchRecordsQuietly);
                 }
             }
+
+            @Override
+            public void onContextMenuOpenChanged(boolean open) {
+                updateBackCallback(open);
+            }
         });
         carousel.setAdapter(adapter);
         carousel.resetSelection();
@@ -362,27 +391,16 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             }
         });
 
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                if (carousel != null && carousel.isContextMenuOpen()) {
-                    carousel.closeContextMenu();
-                    return;
-                }
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-                setEnabled(true);
-            }
-        });
-
         // The search bar only sends the user Home
         searchBarView.setOnClickListener(v -> goHome());
         homeBarView.setOnClickListener(v -> goHome());
 
         // Left button: settings on tap, quick config load on horizontal drag
         launcherButton.setOnClickListener(v -> {
+            openingSettings = true;
             explicitlyNavigatedAway = true;
             resetRecentsPressState();
+            RecentsBridgeClient.notifyRecentsLeft();
             updateHomeExitListener();
             startActivity(new Intent(this, SettingsActivity.class));
         });
@@ -402,6 +420,9 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     @Override
     protected void onStart() {
         super.onStart();
+        if (isFastFinishing) {
+            return;
+        }
         started = true;
         stoppedWhileUnlocked = false;
         if (sessionStartUptimeMs == 0L) {
@@ -412,6 +433,10 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     @Override
     protected void onResume() {
         super.onResume();
+        if (isFastFinishing) {
+            return;
+        }
+        openingSettings = false;
 
         if (lockedWhileInRecents) {
             lockedWhileInRecents = false;
@@ -430,6 +455,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
 
         if (!Appearance.signature(prefs).equals(appearanceSignature)) {
             // The appearance was imported while this screen was open: rebuild it with the new theme
+            recreatingActivity = true;
             recreate();
             return;
         }
@@ -460,6 +486,9 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     @Override
     protected void onPause() {
         super.onPause();
+        if (isFastFinishing) {
+            return;
+        }
         resumed = false;
         updateHomeExitListener();
         hideQuickConfigBar();
@@ -472,8 +501,17 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     @Override
     protected void onStop() {
         super.onStop();
+        if (isFastFinishing) {
+            RecentsBridgeClient.notifyRecentsLeft();
+            if (!isFinishing() && !isDestroyed()) {
+                disableActivityTransition();
+                finish();
+            }
+            return;
+        }
         started = false;
         resumed = false;
+        updateBackCallback(false);
         updateHomeExitListener();
         hideQuickConfigBar();
         if (!explicitlyNavigatedAway && !lockedWhileInRecents && isDeviceLockedOrScreenOff()) {
@@ -493,13 +531,29 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             carousel.resetSelection();
             carousel.releaseTransientMemory();
         }
+        if (!openingSettings && !recreatingActivity && !isChangingConfigurations()) {
+            RecentsBridgeClient.notifyRecentsLeft();
+            if (!isFinishing() && !isDestroyed()) {
+                disableActivityTransition();
+                finish();
+            }
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && adapter != null) {
+            adapter.trimCachedIcons(level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ? 0 : 12);
+        }
     }
 
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (prefs != null) {
+        if (prefs != null && !isFastFinishing) {
             UIColors.clearColorCache();
+            recreatingActivity = true;
             recreate();
         }
     }
@@ -507,7 +561,12 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        RecentsBridgeClient.attachFromIntent(intent);
+        if (isFastFinishing || adapter == null) {
+            return;
+        }
         boolean wasNavigatedAway = explicitlyNavigatedAway;
+        openingSettings = false;
         lockedWhileInRecents = false;
         homeSentForCurrentLock = false;
         explicitlyNavigatedAway = false;
@@ -517,7 +576,6 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         }
         disableActivityTransition();
         setIntent(intent);
-        RecentsBridgeClient.attachFromIntent(intent);
         if (carousel != null) {
             carousel.cancelHomeExitAnimation();
         }
@@ -527,6 +585,44 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         updateTotalRamDisplay();
         updateHomeExitListener();
         handleRecentsPress(intent, false, wasNavigatedAway);
+    }
+
+    private void updateBackCallback(boolean register) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return;
+        }
+        if (register) {
+            if (backCallbackRegistered) {
+                return;
+            }
+            if (contextMenuBackCallback == null) {
+                contextMenuBackCallback = () -> {
+                    if (carousel != null && carousel.isContextMenuOpen()) {
+                        carousel.closeContextMenu();
+                    }
+                };
+            }
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, contextMenuBackCallback);
+            backCallbackRegistered = true;
+        } else if (backCallbackRegistered && contextMenuBackCallback != null) {
+            try {
+                getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(contextMenuBackCallback);
+            } catch (IllegalArgumentException ignored) {
+            }
+            backCallbackRegistered = false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (carousel != null && carousel.isContextMenuOpen()) {
+            carousel.closeContextMenu();
+            return;
+        }
+        RecentsBridgeClient.notifyRecentsLeft();
+        super.onBackPressed();
     }
 
     private void syncFeaturePrefs(boolean initial) {
@@ -974,9 +1070,51 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         updateSearchRecords();
     }
 
+    private boolean canHandleColdDoubleTapEarly(@Nullable Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_RECENTS_PRESSED, false)) {
+            return false;
+        }
+        return intent.getIntExtra(EXTRA_PRESS_COUNT, 1) >= 2 && canControlRecents();
+    }
+
+    private void executeColdDoubleTap(@NonNull Intent intent) {
+        intent.removeExtra(EXTRA_RECENTS_PRESSED);
+        boolean openedFromHome = intent.getBooleanExtra(EXTRA_OPENED_FROM_HOME, false);
+        long hookSessionStart = intent.getLongExtra(EXTRA_SESSION_START_UPTIME_MS, 0L);
+        long pressUptimeMs = intent.getLongExtra(EXTRA_PRESS_UPTIME_MS, SystemClock.uptimeMillis());
+        long delta = hookSessionStart > 0L ? Math.max(0L, pressUptimeMs - hookSessionStart) : 0L;
+        boolean cleanDoubleTap = delta < DOUBLE_PRESS_WINDOW_MS;
+        int desiredIndex = (openedFromHome || !cleanDoubleTap) ? 0 : 1;
+
+        List<AppPojo> cached = hookSessionStart > 0L
+                ? HistorySearcher.getRecentCachedTasks(CACHED_TASKS_MAX_AGE_MS, hookSessionStart)
+                : java.util.Collections.emptyList();
+        if (!cached.isEmpty()) {
+            launchTaskAndFinish(cached.get(Math.min(desiredIndex, cached.size() - 1)));
+            return;
+        }
+        final RootHandler rootHandler = KissApplication.getApplication(this).getRootHandler();
+        Searcher.SEARCH_THREAD.execute(() -> {
+            final AppPojo target = HistorySearcher.fetchQuickSwitchTask(this, rootHandler, desiredIndex);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (target != null) {
+                    launchTaskAndFinish(target);
+                } else {
+                    RecentsBridgeClient.notifyRecentsLeft();
+                    disableActivityTransition();
+                    finish();
+                }
+            });
+        });
+    }
+
     private void resetRecentsPressState() {
         lastRecentsPress = 0L;
         sessionStartUptimeMs = 0L;
+        lastPressSequence = 0L;
         sessionOpenedFromHome = false;
         userInteractedInRecents = false;
     }
@@ -993,19 +1131,37 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
 
         boolean openedFromHome = intent.getBooleanExtra(EXTRA_OPENED_FROM_HOME, false);
         long now = SystemClock.uptimeMillis();
-        boolean wasPausedInBackground = !resumed
-                && lastPausedUptimeMs > 0L
-                && (now - lastPausedUptimeMs) > 120L;
+        long pressUptimeMs = intent.getLongExtra(EXTRA_PRESS_UPTIME_MS, now);
+        long hookSessionStart = intent.getLongExtra(EXTRA_SESSION_START_UPTIME_MS, 0L);
+        int pressCount = intent.getIntExtra(EXTRA_PRESS_COUNT, 1);
+        long pressSequence = intent.getLongExtra(EXTRA_PRESS_SEQUENCE, 0L);
 
-        if (created || !started || lastRecentsPress == 0L || wasNavigatedAway || wasPausedInBackground) {
-            sessionStartUptimeMs = now;
-            lastRecentsPress = now;
+        if (pressSequence != 0L && pressSequence == lastPressSequence) {
+            return;
+        }
+        lastPressSequence = pressSequence;
+
+        boolean hasHookSession = hookSessionStart > 0L;
+        boolean continuation = !created
+                && !wasNavigatedAway
+                && (hasHookSession ? pressCount >= 2 : (started && lastRecentsPress != 0L));
+
+        if (!continuation) {
+            sessionStartUptimeMs = hasHookSession ? hookSessionStart : now;
+            lastRecentsPress = pressUptimeMs;
             sessionOpenedFromHome = openedFromHome;
             userInteractedInRecents = false;
+            if (pressCount >= 2 && !wasNavigatedAway && canControlRecents()) {
+                long delta = hookSessionStart > 0L ? Math.max(0L, pressUptimeMs - hookSessionStart) : 0L;
+                boolean cleanDoubleTap = delta < DOUBLE_PRESS_WINDOW_MS;
+                boolean targetCurrentApp = sessionOpenedFromHome || !cleanDoubleTap;
+                switchToTaskAtOffset(targetCurrentApp ? 0 : 1);
+            }
             return;
         }
 
-        long delta = now - lastRecentsPress;
+        long prevPressUptime = lastRecentsPress > 0L ? lastRecentsPress : sessionStartUptimeMs;
+        long delta = prevPressUptime > 0L ? (pressUptimeMs - prevPressUptime) : (now - lastRecentsPress);
         if (delta < DUPLICATE_BOUNCE_WINDOW_MS) {
             return;
         }
@@ -1013,7 +1169,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         boolean cleanDoubleTap = delta < DOUBLE_PRESS_WINDOW_MS
                 && !userInteractedInRecents;
         boolean targetCurrentApp = sessionOpenedFromHome || !cleanDoubleTap;
-        lastRecentsPress = now;
+        lastRecentsPress = pressUptimeMs;
         switchToTaskAtOffset(targetCurrentApp ? 0 : 1);
     }
 
@@ -1026,37 +1182,52 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         }
         List<AppPojo> cached = HistorySearcher.getRecentCachedTasks(CACHED_TASKS_MAX_AGE_MS, sessionStartUptimeMs);
         if (!cached.isEmpty()) {
-            launchTask(cached.get(Math.min(desiredIndex, cached.size() - 1)));
+            launchTaskAndFinish(cached.get(Math.min(desiredIndex, cached.size() - 1)));
             return;
         }
+        final RootHandler rootHandler = KissApplication.getApplication(this).getRootHandler();
         Searcher.SEARCH_THREAD.execute(() -> {
-            List<AppPojo> tasks = HistorySearcher.loadRunning(this).tasks;
-            if (tasks.isEmpty()) {
+            AppPojo quickTarget = HistorySearcher.fetchQuickSwitchTask(this, rootHandler, desiredIndex);
+            if (quickTarget == null) {
+                List<AppPojo> tasks = HistorySearcher.loadRunning(this).tasks;
+                if (!tasks.isEmpty()) {
+                    quickTarget = tasks.get(Math.min(desiredIndex, tasks.size() - 1));
+                }
+            }
+            if (quickTarget == null) {
                 return;
             }
-            final AppPojo target = tasks.get(Math.min(desiredIndex, tasks.size() - 1));
+            final AppPojo target = quickTarget;
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) {
-                    launchTask(target);
+                    launchTaskAndFinish(target);
                 }
             });
         });
+    }
+
+    private void launchTaskAndFinish(AppPojo target) {
+        launchTask(target);
+        disableActivityTransition();
+        finish();
     }
 
     private void launchTask(AppPojo target) {
         explicitlyNavigatedAway = true;
         resetCarouselOnNextResume = true;
         resetRecentsPressState();
+        RecentsBridgeClient.notifyRecentsLeft();
         updateHomeExitListener();
         HistorySearcher.clearDismissed(target.packageName);
         if (target.taskId > 0) {
             HistorySearcher.clearDismissedTask(target.taskId);
         }
-        Result.fromPojo(this, target).launch(this, null, this);
+        Result.fromPojo(this, target).launch(this, null, null);
     }
 
     @Override
     protected void onDestroy() {
+        updateBackCallback(false);
         RecentsBridgeClient.setHomeExitListener(null, false);
         unregisterScreenLockReceiver();
         if (maxRamText != null) {
@@ -1067,6 +1238,8 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             // onCreate() bailed out early, nothing to clean up
             return;
         }
+        adapter.trimCachedIcons(0);
+        adapter.clear();
         KissApplication.getApplication(this).getDataHandler().removeMainActivity(this);
     }
 
@@ -1091,6 +1264,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             explicitlyNavigatedAway = true;
             resetCarouselOnNextResume = true;
             resetRecentsPressState();
+            RecentsBridgeClient.notifyRecentsLeft();
             updateHomeExitListener();
             return;
         }
@@ -1103,6 +1277,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         }
         resetCarouselOnNextResume = true;
         resetRecentsPressState();
+        RecentsBridgeClient.notifyRecentsLeft();
         Intent home = new Intent(Intent.ACTION_MAIN);
         home.addCategory(Intent.CATEGORY_HOME);
         home.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1170,6 +1345,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
         lockedWhileInRecents = true;
         resetCarouselOnNextResume = true;
         resetRecentsPressState();
+        RecentsBridgeClient.notifyRecentsLeft();
         if (rootLayout != null) {
             rootLayout.setVisibility(View.INVISIBLE);
         }

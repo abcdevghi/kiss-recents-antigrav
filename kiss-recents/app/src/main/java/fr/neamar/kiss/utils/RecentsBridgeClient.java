@@ -4,6 +4,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Parcel;
@@ -41,6 +42,7 @@ public final class RecentsBridgeClient {
     private static final int TX_GET_WALLPAPER_BITMAP = IBinder.FIRST_CALL_TRANSACTION + 7;
     private static final int TX_GET_PROCESS_MEMORY = IBinder.FIRST_CALL_TRANSACTION + 8;
     private static final int TX_SET_HOME_EXIT_LISTENER = IBinder.FIRST_CALL_TRANSACTION + 9;
+    private static final int TX_NOTIFY_RECENTS_LEFT = IBinder.FIRST_CALL_TRANSACTION + 10;
 
     private static final long BINDER_PING_INTERVAL_MS = 1500L;
 
@@ -103,6 +105,23 @@ public final class RecentsBridgeClient {
         } finally {
             data.recycle();
             reply.recycle();
+        }
+    }
+
+    public static void notifyRecentsLeft() {
+        IBinder binder = bridgeBinder;
+        if (binder == null) {
+            return;
+        }
+        Parcel data = Parcel.obtain();
+        try {
+            data.writeInterfaceToken(DESCRIPTOR);
+            binder.transact(TX_NOTIFY_RECENTS_LEFT, data, null, IBinder.FLAG_ONEWAY);
+        } catch (RemoteException e) {
+            bridgeBinder = null;
+        } catch (Throwable ignored) {
+        } finally {
+            data.recycle();
         }
     }
 
@@ -336,7 +355,13 @@ public final class RecentsBridgeClient {
                 return null;
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = preferLowRes ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
+            if (preferLowRes) {
+                opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                opts.inPreferredConfig = Bitmap.Config.HARDWARE;
+            } else {
+                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            }
             return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
         } catch (RemoteException e) {
             bridgeBinder = null;
