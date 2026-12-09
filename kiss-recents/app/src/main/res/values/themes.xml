@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="PlatformBaseTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <style name="PlatformBaseTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
     </style>
 
     <style name="BaseTheme" parent="PlatformBaseTheme">
@@ -115,9 +115,9 @@
         <item name="android:textColorSecondary">@color/setting_theme_text_secondary</item>
     </style>
 
-    <style name="AppTheme.PopupMenu" parent="@android:style/Widget.Material.PopupMenu"></style>
+    <style name="AppTheme.PopupMenu" parent="@android:style/Widget.DeviceDefault.PopupMenu"></style>
 
-    <style name="AppTheme.Dialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+    <style name="AppTheme.Dialog" parent="@android:style/Theme.DeviceDefault.Light.Dialog.Alert">
     </style>
 
     <style name="OverlayShadowDisabled">

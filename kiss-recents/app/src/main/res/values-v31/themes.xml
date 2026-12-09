@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="PlatformBaseTheme" parent="@android:style/Theme.DeviceDefault.DayNight.NoActionBar">
+    <style name="BaseTheme" parent="PlatformBaseTheme">
         <item name="android:windowSplashScreenBackground">@android:color/transparent</item>
         <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
         <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
