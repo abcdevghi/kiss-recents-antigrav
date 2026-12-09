@@ -491,6 +491,7 @@ public class MainActivity extends AppCompatActivity implements QueryInterface {
             carousel.cancelHomeExitAnimation();
             carousel.closeContextMenu();
             carousel.resetSelection();
+            carousel.releaseTransientMemory();
         }
     }
 

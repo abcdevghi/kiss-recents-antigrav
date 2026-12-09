@@ -336,7 +336,7 @@ public final class RecentsBridgeClient {
                 return null;
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inPreferredConfig = preferLowRes ? Bitmap.Config.RGB_565 : Bitmap.Config.ARGB_8888;
             return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
         } catch (RemoteException e) {
             bridgeBinder = null;
@@ -368,7 +368,7 @@ public final class RecentsBridgeClient {
                 return null;
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
             return BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, opts);
         } catch (RemoteException e) {
             bridgeBinder = null;

@@ -110,7 +110,7 @@ public class RecentsCarouselView extends FrameLayout {
     private static final int REFLOW_DURATION_MS = 220;
     private static final long LAUNCH_ENTRANCE_DURATION_MS = 245L;
     private static final long LAUNCH_EXIT_DURATION_MS = 205L;
-    private static final int MAX_RECYCLED_POOL_SIZE = 16;
+    private static final int MAX_RECYCLED_POOL_SIZE = 8;
     private static final int SESAME_SAT_STEPS = 24;
     private static final ColorMatrixColorFilter[] SESAME_SAT_FILTERS = new ColorMatrixColorFilter[SESAME_SAT_STEPS];
 
@@ -1587,8 +1587,7 @@ public class RecentsCarouselView extends FrameLayout {
         launchEntranceProgress = 1f;
         notifyLaunchTransition();
         inFlightSnapshots.clear();
-        recycledUnfocusedViews.clear();
-        recycledUnfocusedBannerViews.clear();
+        releaseTransientMemory();
         recycleVelocityTracker();
     }
 
@@ -2955,6 +2954,21 @@ public class RecentsCarouselView extends FrameLayout {
         }
     }
 
+    public void releaseTransientMemory() {
+        clearAllItemViews();
+        if (bannerView != null) {
+            AppResult.BannerViewHolder holder = AppResult.obtainBannerHolder(bannerView, true);
+            holder.boundValid = false;
+            holder.boundPojoId = null;
+            holder.boundSnapshot = null;
+            Result.clearImageView(holder.snapshotView);
+            Result.clearImageView(holder.fallbackIconView);
+            Result.clearImageView(holder.headerIconView);
+        }
+        recycledUnfocusedViews.clear();
+        recycledUnfocusedBannerViews.clear();
+    }
+
     private void recycleUnfocusedView(View view) {
         view.animate().cancel();
         view.setTranslationX(0f);
@@ -2966,7 +2980,11 @@ public class RecentsCarouselView extends FrameLayout {
         detachChild(view);
         if (isUnfocusedBannerView(view)) {
             AppResult.BannerViewHolder holder = AppResult.obtainBannerHolder(view, false);
+            holder.boundValid = false;
+            holder.boundPojoId = null;
+            holder.boundSnapshot = null;
             if (holder.snapshotView != null) {
+                Result.clearImageView(holder.snapshotView);
                 holder.snapshotView.setAlpha(1f);
                 holder.snapshotView.setScaleX(1f);
                 holder.snapshotView.setScaleY(1f);
@@ -2977,15 +2995,23 @@ public class RecentsCarouselView extends FrameLayout {
                 holder.scrimView.setAlpha(1f);
             }
             if (holder.fallbackIconView != null) {
+                Result.clearImageView(holder.fallbackIconView);
                 holder.fallbackIconView.setAlpha(0.28f);
                 holder.fallbackIconView.setTranslationX(0f);
                 holder.fallbackIconView.setTranslationY(0f);
             }
+            Result.clearImageView(holder.headerIconView);
             if (recycledUnfocusedBannerViews.size() < MAX_RECYCLED_POOL_SIZE) {
                 recycledUnfocusedBannerViews.add(view);
             }
-        } else if (recycledUnfocusedViews.size() < MAX_RECYCLED_POOL_SIZE) {
-            recycledUnfocusedViews.add(view);
+        } else {
+            View iconView = view.findViewById(R.id.item_app_icon);
+            if (iconView instanceof ImageView) {
+                Result.clearImageView((ImageView) iconView);
+            }
+            if (recycledUnfocusedViews.size() < MAX_RECYCLED_POOL_SIZE) {
+                recycledUnfocusedViews.add(view);
+            }
         }
     }
 

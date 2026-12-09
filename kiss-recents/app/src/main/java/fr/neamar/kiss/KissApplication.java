@@ -87,11 +87,13 @@ public class KissApplication extends Application {
         super.onTrimMemory(level);
 
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
-            // Keep icon cache warm across normal app switches; only release under background memory pressure
             SQLiteDatabase.releaseMemory();
             mIconPackCache.clearCache(this);
             TaskSnapshotCache.clear();
             WallpaperBlurCache.clear();
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            SQLiteDatabase.releaseMemory();
+            TaskSnapshotCache.trimUiHidden();
         }
     }
 

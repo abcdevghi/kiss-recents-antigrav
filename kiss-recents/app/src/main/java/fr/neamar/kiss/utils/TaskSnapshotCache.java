@@ -11,8 +11,9 @@ import androidx.annotation.Nullable;
  */
 public final class TaskSnapshotCache {
 
-    private static final int MAX_HIRES_CACHE_BYTES = 28 * 1024 * 1024;
-    private static final int MAX_THUMB_CACHE_BYTES = 12 * 1024 * 1024;
+    private static final int MAX_HIRES_CACHE_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_THUMB_CACHE_BYTES = 6 * 1024 * 1024;
+    private static final int UI_HIDDEN_THUMB_CACHE_BYTES = 3 * 1024 * 1024;
 
     private static final LruCache<Integer, Bitmap> CACHE = new LruCache<Integer, Bitmap>(MAX_HIRES_CACHE_BYTES) {
         @Override
@@ -85,6 +86,11 @@ public final class TaskSnapshotCache {
             CACHE.remove(taskId);
             THUMB_CACHE.remove(taskId);
         }
+    }
+
+    public static void trimUiHidden() {
+        CACHE.evictAll();
+        THUMB_CACHE.trimToSize(UI_HIDDEN_THUMB_CACHE_BYTES);
     }
 
     public static void clear() {
